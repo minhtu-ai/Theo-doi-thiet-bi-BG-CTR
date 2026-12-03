@@ -1,7 +1,6 @@
 @echo off
-chcp 65001 >nul
-title CAP NHAT WEB APP TU DONG (GITHUB -> VERCEL)
-cd /d "E:\Theo dõi thiết bị BG"
+cd /d "%~dp0"
+title CAP NHAT WEB APP TU DONG (GITHUB - VERCEL)
 
 echo ====================================================================
 echo   1. KIEM TRA VA DONG GOI CODE (BUILD TEST)...
@@ -32,8 +31,10 @@ echo ====================================================================
 git push -u origin main
 if errorlevel 1 (
     echo.
-    echo [CHU Y] Chua ket noi link GitHub hoac can dang nhap GitHub.
-    echo Hay xem Buoc 1 trong file HUONG_DAN_DEPLOY_WEB.md
+    echo [CHU Y] Neu duoc hoi dang nhap lan dau:
+    echo   - Username: minhtu-ai
+    echo   - Password: dan ma GitHub Token (ghp_...)
+    echo.
     pause
     exit /b 1
 )
