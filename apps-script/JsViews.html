@@ -1,0 +1,1543 @@
+<script>
+/* =====================================================================
+ *  JsViews – Quản lý hiển thị các Tab:
+ *  1. Cảnh báo (Alerts)
+ *  2. Phiếu đề nghị (Requests) & Theo dõi SC-BD
+ *  3. Phân tích & Đánh giá (Analysis)
+ *  4. Danh sách thiết bị (Devices)
+ *  5. Modal chi tiết thiết bị & Ghi lịch sử SC-BD
+ * ===================================================================== */
+
+const App = {
+  token: null,
+  user: null,
+  model: null,
+  raw: null,
+  layout: DEFAULT_LAYOUT,
+  settings: loadSettings(),
+  syncTimer: null,
+
+  async init() {
+    this.bindEvents();
+    // Kiểm tra token lưu trữ
+    const savedToken = localStorage.getItem('tb_token') || sessionStorage.getItem('tb_token');
+    if (savedToken) {
+      try {
+        loading(true);
+        const me = await api('apiMe', savedToken);
+        if (me) {
+          this.token = savedToken;
+          this.user = me;
+          this.enterApp();
+          return;
+        }
+      } catch (e) {
+        console.warn('Session expired:', e);
+        localStorage.removeItem('tb_token');
+        sessionStorage.removeItem('tb_token');
+      } finally {
+        loading(false);
+      }
+    }
+    this.showLogin();
+  },
+
+  showLogin() {
+    $('#loginView').classList.remove('hidden');
+    $('#appView').classList.add('hidden');
+    $('#loginEmail').focus();
+  },
+
+  enterApp() {
+    $('#loginView').classList.add('hidden');
+    $('#appView').classList.remove('hidden');
+    $('#userName').textContent = this.user.name || this.user.email;
+    $('#ddName').textContent = this.user.name || this.user.email;
+    $('#ddEmail').textContent = this.user.email;
+    $('#ddRole').textContent = 'Quyền: ' + (this.user.role === 'admin' ? 'Quản trị viên' : this.user.role === 'editor' ? 'Nhập liệu / Kỹ thuật' : 'Chỉ xem');
+    
+    document.body.classList.toggle('is-admin', this.user.role === 'admin');
+    document.body.classList.toggle('is-viewer', this.user.role === 'viewer');
+
+    this.loadData();
+    this.startSync();
+  },
+
+  async loadData() {
+    const syncDot = $('#syncInfo');
+    syncDot.className = 'sync busy';
+    $('#syncText').textContent = 'Đang đồng bộ...';
+    try {
+      const data = await api('apiGetData', this.token);
+      this.raw = data;
+      if (data.layout) {
+        try {
+          const parsed = JSON.parse(data.layout);
+          if ((parsed.version || 0) >= (DEFAULT_LAYOUT.version || 0)) {
+            this.layout = parsed;
+          }
+        } catch (e) { console.warn('Layout parse err:', e); }
+      }
+      if (data.links) {
+        if (data.links.devices) $('#linkDevices').href = data.links.devices;
+        if (data.links.requests) $('#linkRequests').href = data.links.requests;
+      }
+      this.rebuild();
+      syncDot.className = 'sync';
+      const now = new Date();
+      $('#syncText').textContent = 'Đồng bộ lúc ' + `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+    } catch (e) {
+      syncDot.className = 'sync err';
+      $('#syncText').textContent = 'Lỗi kết nối';
+      handleErr(e);
+    }
+  },
+
+  rebuild() {
+    this.model = buildModel(this.raw, this.settings, this.layout);
+    try { MapView.render(); } catch(e) { console.error('Error MapView:', e); }
+    try { AlertsView.render(); } catch(e) { console.error('Error AlertsView:', e); }
+    try { RequestsView.render(); } catch(e) { console.error('Error RequestsView:', e); }
+    try { AnalysisView.render(); } catch(e) { console.error('Error AnalysisView:', e); }
+    try { DevicesView.render(); } catch(e) { console.error('Error DevicesView:', e); }
+  },
+
+  startSync() {
+    if (this.syncTimer) clearInterval(this.syncTimer);
+    const sec = Math.max(30, this.settings.refreshSec || 60);
+    this.syncTimer = setInterval(() => {
+      if (!document.hidden && !MapView.editing) this.loadData();
+    }, sec * 1000);
+  },
+
+  bindEvents() {
+    // Tabs
+    $$('#tabs button').forEach(b => {
+      b.onclick = () => {
+        $$('#tabs button').forEach(x => x.classList.remove('active'));
+        $$('.tab-panel').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        const p = $('#tab-' + b.dataset.tab);
+        if (p) p.classList.add('active');
+        if (b.dataset.tab === 'map') MapView.render();
+      };
+    });
+
+    // Login Form
+    $('#loginForm').onsubmit = async e => {
+      e.preventDefault();
+      const email = $('#loginEmail').value.trim();
+      const pw = $('#loginPassword').value;
+      const rem = $('#loginRemember').checked;
+      const errEl = $('#loginError');
+      errEl.textContent = '';
+      loading(true);
+      try {
+        console.log('Submitting login for:', email);
+        const res = await api('apiLogin', email, pw);
+        console.log('Login success:', res);
+        this.token = res.token;
+        this.user = res.user;
+        if (rem) localStorage.setItem('tb_token', res.token);
+        else sessionStorage.setItem('tb_token', res.token);
+        this.enterApp();
+      } catch (err) {
+        console.error('Login error:', err);
+        errEl.textContent = err.message || 'Đăng nhập không thành công';
+        toast(err.message || 'Đăng nhập không thành công', '#dc2626');
+      } finally {
+        loading(false);
+      }
+    };
+
+    // User Menu dropdown
+    $('#userBtn').onclick = e => {
+      e.stopPropagation();
+      $('#userDropdown').classList.toggle('hidden');
+    };
+    window.onclick = () => $('#userDropdown').classList.add('hidden');
+
+    $('#logoutBtn').onclick = async () => {
+      try { await api('apiLogout', this.token); } catch(e){}
+      localStorage.removeItem('tb_token');
+      sessionStorage.removeItem('tb_token');
+      location.reload();
+    };
+
+    $('#refreshBtn').onclick = () => this.loadData();
+
+    // Map Actions
+    $('#mapSearch').oninput = e => {
+      MapView.search = e.target.value;
+      MapView.render();
+    };
+    $('#editLayoutBtn').onclick = () => MapView.startEdit();
+    $('#cancelLayoutBtn').onclick = () => MapView.stopEdit(false);
+    $('#saveLayoutBtn').onclick = () => MapView.save();
+    $('#addDeviceBtn').onclick = () => MapView.addDevice();
+    $('#resetLayoutBtn').onclick = () => {
+      if (confirm('Khôi phục sơ đồ về bố cục ban đầu của file Word?')) {
+        App.layout = JSON.parse(JSON.stringify(DEFAULT_LAYOUT));
+        MapView.render();
+      }
+    };
+    $('#exportLayoutBtn').onclick = () => downloadFile('sodo_nha_xuong.json', JSON.stringify(App.layout, null, 2), 'application/json');
+    $('#jsonInput').onchange = e => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = ev => {
+        try {
+          App.layout = JSON.parse(ev.target.result);
+          MapView.render();
+          toast('Đã nạp file JSON bố cục');
+        } catch(err) { toast('File JSON không hợp lệ: ' + err.message, '#dc2626'); }
+      };
+      r.readAsText(f);
+      e.target.value = '';
+    };
+    $('#docxInput').onchange = e => {
+      const f = e.target.files[0];
+      if (f) MapView.importDocx(f);
+    };
+
+    // Settings Modal
+    if ($('#usersMgrBtn')) $('#usersMgrBtn').onclick = () => openUsersManagerModal();
+    $('#settingsBtn').onclick = () => openSettingsModal();
+    $('#pwBtn').onclick = () => openPasswordModal();
+    $('#modalX').onclick = closeModal;
+    $('#modal').onclick = e => { if (e.target === $('#modal')) closeModal(); };
+  }
+};
+
+/* ---------------------------------------------------------------------
+ *  ALERTS VIEW (TAB CẢNH BÁO)
+ * --------------------------------------------------------------------- */
+const AlertsView = {
+  render() {
+    const M = App.model;
+    const okCount = M.devices.filter(d => d.state === 'ok').length;
+    const brokenCount = M.devices.filter(d => d.state === 'broken').length;
+    const maintCount = M.devices.filter(d => d.state === 'maint').length;
+    const dueCount = M.devices.filter(d => d.state === 'due' || d.state === 'overdue').length;
+    const overdueReq = M.requests.filter(q => q.status === 'overdue').length;
+
+    // Badges
+    const alertTotal = brokenCount + dueCount + maintCount;
+    $('#alertBadge').textContent = alertTotal ? alertTotal : '';
+    $('#reqBadge').textContent = overdueReq ? overdueReq : '';
+
+    // KPIs
+    $('#kpis').innerHTML = `
+      <div class="kpi" style="--c:#38bdf8"><div class="v">${M.devices.length}</div><div class="l">Tổng thiết bị</div><div class="s">Trong xưởng bột giặt</div></div>
+      <div class="kpi" style="--c:${STATES.ok.color}"><div class="v">${okCount}</div><div class="l">Vận hành tốt</div><div class="s">${Math.round(okCount/M.devices.length*100||0)}% tổng số</div></div>
+      <div class="kpi" style="--c:${STATES.broken.color}"><div class="v">${brokenCount}</div><div class="l">Đang hư hỏng</div><div class="s">Cần sửa chữa gấp</div></div>
+      <div class="kpi" style="--c:${STATES.maint.color}"><div class="v">${maintCount}</div><div class="l">Đang bảo dưỡng</div><div class="s">Tiến độ thi công</div></div>
+      <div class="kpi" style="--c:${STATES.due.color}"><div class="v">${dueCount}</div><div class="l">Đến hạn / Quá hạn BD</div><div class="s">Cần lên lịch ngay</div></div>
+      <div class="kpi" style="--c:#eab308"><div class="v">${overdueReq}</div><div class="l">Phiếu quá hạn</div><div class="s">Mua VT &amp; Sửa chữa</div></div>
+    `;
+
+    // Biểu đồ tròn Donut
+    this.renderDonut(okCount, brokenCount, maintCount, dueCount, M.devices.filter(d=>d.state==='off').length);
+    // Biểu đồ thanh khu vực
+    this.renderAreaBars();
+
+    // 4 Danh sách cảnh báo
+    this.renderBrokenList();
+    this.renderMaintList();
+    this.renderDueList();
+    this.renderReqAlertsList();
+
+    // Lịch bảo dưỡng 60 ngày tới
+    this.renderCalendar();
+  },
+
+  renderDonut(ok, broken, maint, due, off) {
+    const total = ok + broken + maint + due + off || 1;
+    const slices = [
+      { v: ok, c: STATES.ok.color, l: 'Hoạt động tốt' },
+      { v: due, c: STATES.due.color, l: 'Sắp/Quá hạn BD' },
+      { v: maint, c: STATES.maint.color, l: 'Đang bảo dưỡng' },
+      { v: broken, c: STATES.broken.color, l: 'Đang hư' },
+      { v: off, c: STATES.off.color, l: 'Không sử dụng' }
+    ];
+    let offset = 0;
+    const r = 36, cx = 50, cy = 50;
+    const circum = 2 * Math.PI * r;
+    let svgPaths = '';
+    slices.forEach(s => {
+      const pct = s.v / total;
+      const strokeDash = `${pct * circum} ${circum}`;
+      const rot = offset * 360 - 90;
+      svgPaths += `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${s.c}" stroke-width="14" stroke-dasharray="${strokeDash}" stroke-dashoffset="0" transform="rotate(${rot} ${cx} ${cy})"/>`;
+      offset += pct;
+    });
+
+    $('#statusDonut').innerHTML = `
+      <div class="donut-wrap">
+        <svg width="120" height="120" viewBox="0 0 100 100">${svgPaths}<text x="50" y="54" font-size="14" font-weight="700" fill="#fff" text-anchor="middle">${total}</text></svg>
+        <div class="donut-legend">
+          ${slices.map(s => `<div><i style="background:${s.c}"></i><span>${s.l}: <b>${s.v}</b></span></div>`).join('')}
+        </div>
+      </div>
+    `;
+  },
+
+  renderAreaBars() {
+    const areas = {};
+    App.model.devices.forEach(d => {
+      const a = d.area || 'Khác';
+      if (!areas[a]) areas[a] = { ok: 0, bad: 0, maint: 0, total: 0 };
+      areas[a].total++;
+      if (d.state === 'ok') areas[a].ok++;
+      else if (d.state === 'broken' || d.state === 'overdue' || d.state === 'due') areas[a].bad++;
+      else areas[a].maint++;
+    });
+    $('#areaBars').innerHTML = Object.entries(areas).map(([a, s]) => {
+      const pOk = (s.ok / s.total) * 100;
+      const pBad = (s.bad / s.total) * 100;
+      const pMaint = (s.maint / s.total) * 100;
+      return `
+        <div class="hbar">
+          <span title="${esc(a)}">${esc(a)}</span>
+          <div class="bar">
+            <div style="width:${pOk}%;background:${STATES.ok.color}" title="Tốt: ${s.ok}"></div>
+            <div style="width:${pBad}%;background:${STATES.due.color}" title="Cảnh báo/Hư: ${s.bad}"></div>
+            <div style="width:${pMaint}%;background:${STATES.maint.color}" title="Khác/BD: ${s.maint}"></div>
+          </div>
+          <b>${s.total}</b>
+        </div>
+      `;
+    }).join('');
+  },
+
+  renderBrokenList() {
+    const list = App.model.devices.filter(d => d.state === 'broken');
+    $('#listBroken').innerHTML = list.length ? `<div class="alist">${list.map(d => `
+      <div class="aitem" style="--c:${STATES.broken.color}" onclick="openDevice('${esc(d.code)}')">
+        <div>
+          <div class="t">${esc(d.name)} <span class="muted">(${esc(d.code)})</span></div>
+          <div class="d">Khu vực: ${esc(d.area)} ${d.floor ? '· ' + esc(d.floor) : ''} · Hiện trạng: <span style="color:#f87171">${esc(d.effStatus || 'Báo hỏng')}</span></div>
+          ${d.openRequests.length ? `<div class="d">Phiếu đề nghị: ${d.openRequests.map(q => `<span class="chip">${esc(q.id)}</span>`).join(' ')}</div>` : ''}
+        </div>
+        <div class="r"><button class="btn sm">Xem ➔</button></div>
+      </div>
+    `).join('')}</div>` : '<div class="empty">Không có thiết bị nào đang báo hư.</div>';
+  },
+
+  renderMaintList() {
+    const list = App.model.devices.filter(d => d.state === 'maint' || d.openRepairs.length > 0);
+    $('#listMaint').innerHTML = list.length ? `<div class="alist">${list.map(d => {
+      const rep = d.openRepairs[0];
+      return `
+      <div class="aitem" style="--c:${STATES.maint.color}" onclick="openDevice('${esc(d.code)}')">
+        <div style="flex:1">
+          <div class="t">${esc(d.name)} <span class="muted">(${esc(d.code)})</span></div>
+          <div class="d">Nội dung: ${esc(rep ? rep.content || rep.task : d.task || 'Đang bảo dưỡng')}</div>
+          ${rep ? `<div class="d" style="margin-top:4px">${progressBar(rep.pct, STATES.maint.color)}</div><div class="d small" style="margin-top:2px">Hạn: ${esc(rep.due || '?')} · ${daysText(rep.daysLeft)}</div>` : ''}
+        </div>
+        <div class="r"><button class="btn sm">Chi tiết</button></div>
+      </div>`;
+    }).join('')}</div>` : '<div class="empty">Hiện không có thiết bị nào đang trong tiến độ bảo dưỡng.</div>';
+  },
+
+  renderDueList() {
+    const list = App.model.devices.filter(d => d.state === 'due' || d.state === 'overdue')
+      .sort((a,b) => (a.daysLeft || 0) - (b.daysLeft || 0));
+    $('#listDue').innerHTML = list.length ? `<div class="alist">${list.map(d => `
+      <div class="aitem" style="--c:${STATES[d.state].color}" onclick="openDevice('${esc(d.code)}')">
+        <div>
+          <div class="t">${esc(d.name)} <span class="muted">(${esc(d.code)})</span></div>
+          <div class="d">Chu kỳ: ${esc(d.interval || '—')} · Kế hoạch: <b>${d.nextMaintD ? fmtDate(d.nextMaintD) : '?'}</b></div>
+          <div class="d">Hạng mục: ${esc(d.task || 'Bảo dưỡng định kỳ')}</div>
+        </div>
+        <div class="r">${daysText(d.daysLeft)}<br><button class="btn sm" style="margin-top:4px">Lập phiếu</button></div>
+      </div>
+    `).join('')}</div>` : '<div class="empty">Tất cả thiết bị đều đang trong kỳ bảo dưỡng an toàn.</div>';
+  },
+
+  renderReqAlertsList() {
+    const list = App.model.requests.filter(q => !q.done && (q.status === 'overdue' || q.status === 'soon'))
+      .sort((a,b) => (a.daysLeft || 0) - (b.daysLeft || 0));
+    $('#listReqAlerts').innerHTML = list.length ? `<div class="alist">${list.map(q => `
+      <div class="aitem" style="--c:${q.status==='overdue'?'var(--bad)':'var(--due)'}">
+        <div>
+          <div class="t"><b>${esc(q.id || 'Tờ trình')}</b>: ${esc(q.item)}</div>
+          <div class="d">Loại: <b>${esc(q.kind || q.typeLabel)}</b> · Thiết bị: ${q.code ? `<a class="link" onclick="openDevice('${esc(q.code)}')">${esc(q.code)}</a>` : '—'}</div>
+          <div class="d">Tình trạng: <b>${esc(q.statusLabel)}</b> · Nguyên nhân: <span style="color:#fde047">${esc(q.reasonText || 'Chưa ghi nguyên nhân')}</span></div>
+        </div>
+        <div class="r">Hạn: ${q.dueD ? fmtDate(q.dueD) : '?'}<br>${daysText(q.daysLeft)}</div>
+      </div>
+    `).join('')}</div>` : '<div class="empty">Không có phiếu đề nghị nào quá hạn hoặc sắp đến hạn.</div>';
+  },
+
+  renderCalendar() {
+    const daysMap = {};
+    const today = todayD();
+    for (let i = 0; i <= 60; i++) {
+      const dt = addDays(today, i);
+      daysMap[isoDate(dt)] = { date: dt, items: [] };
+    }
+    App.model.devices.forEach(d => {
+      if (d.nextMaintD) {
+        const k = isoDate(d.nextMaintD);
+        if (daysMap[k]) daysMap[k].items.push(d);
+      }
+    });
+    const upcoming = Object.values(daysMap).filter(v => v.items.length > 0);
+    $('#maintCalendar').innerHTML = upcoming.length ? `<div class="cal">${upcoming.map(u => `
+      <div class="day">
+        <b>📅 ${fmtDate(u.date)}</b>
+        <div>${u.items.map(d => `<span class="chip" onclick="openDevice('${esc(d.code)}')">${esc(d.code)}</span>`).join('')}</div>
+      </div>
+    `).join('')}</div>` : '<div class="empty">Không có lịch bảo dưỡng dự kiến trong 60 ngày tới.</div>';
+  }
+};
+
+/* ---------------------------------------------------------------------
+ *  REQUESTS VIEW (TAB PHIẾU ĐỀ NGHỊ)
+ * --------------------------------------------------------------------- */
+const RequestsView = {
+  mode: 'open', // 'open' = Đang xử lý (chưa hoàn thành), 'done' = Đã hoàn thành
+  typeFilter: 'all',
+  statusFilter: 'all',
+  wsFilter: 'all',
+  search: '',
+  matWhFilter: 'all',
+  matSearch: '',
+
+  render() {
+    const reqs = App.model.requests;
+    const mats = App.model.materials || [];
+    const reps = App.model.repairs || [];
+
+    const openReqs = reqs.filter(q => !q.done).length;
+    const doneReqs = reqs.filter(q => q.done).length;
+    const openMats = mats.filter(m => !m.done).length;
+    const whMats = mats.filter(m => m.inWarehouse).length;
+    const wsMats = mats.filter(m => m.inWorkshop).length;
+    const openReps = reps.filter(r => !r.done).length;
+    const doneReps = reps.filter(r => r.done).length;
+
+    const totalOpen = openReqs + openMats + openReps;
+    const totalDone = doneReqs + mats.filter(m => m.done).length + doneReps;
+    $('#modeOpenBadge').textContent = totalOpen;
+    $('#modeDoneBadge').textContent = totalDone;
+
+    $('#reqKpis').innerHTML = `
+      <div class="kpi" style="--c:#f97316"><div class="v">${openReqs}</div><div class="l">Đề xuất đang xử lý</div><div class="s">Trên tổng ${reqs.length} tờ trình</div></div>
+      <div class="kpi" style="--c:var(--green)"><div class="v">${doneReqs}</div><div class="l">Đề xuất đã hoàn thành</div><div class="s">Đã mua / sửa xong</div></div>
+      <div class="kpi" style="--c:#eab308"><div class="v">${openMats}</div><div class="l">Vật tư chưa nhập về</div><div class="s">Đang đặt mua (${mats.length} mục)</div></div>
+      <div class="kpi" style="--c:#0ea5e9"><div class="v">${whMats}</div><div class="l">Đã nhập Kho công ty</div><div class="s">Đã nhận về Xưởng: ${wsMats}</div></div>
+      <div class="kpi" style="--c:var(--maint)"><div class="v">${openReps}</div><div class="l">Thiết bị đang SC-BD</div><div class="s">Chưa có ngày hoàn thành</div></div>
+      <div class="kpi" style="--c:#16a34a"><div class="v">${doneReps}</div><div class="l">SC-BD đã hoàn thành</div><div class="s">Đã có ngày hoàn thành</div></div>
+    `;
+
+    // Dropdown phân xưởng
+    const wsSet = new Set(reqs.map(q => q.workshop).filter(Boolean));
+    $('#reqWsSel').innerHTML = `<option value="all">Mọi phân xưởng</option>` + [...wsSet].map(w => `<option value="${esc(w)}">${esc(w)}</option>`).join('');
+    $('#reqWsSel').value = this.wsFilter;
+
+    this.bindTableEvents();
+    this.renderTable();
+    this.renderMaterialTable();
+    this.renderRepairTable();
+  },
+
+  bindTableEvents() {
+    $$('#reqModeSeg button').forEach(b => b.onclick = () => {
+      $$('#reqModeSeg button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      this.mode = b.dataset.mode;
+      this.renderTable();
+      this.renderMaterialTable();
+      this.renderRepairTable();
+    });
+    $$('#reqTypeSeg button').forEach(b => b.onclick = () => {
+      $$('#reqTypeSeg button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      this.typeFilter = b.dataset.v;
+      this.renderTable();
+    });
+    $('#reqStatusSel').onchange = e => { this.statusFilter = e.target.value; this.renderTable(); };
+    $('#reqWsSel').onchange = e => { this.wsFilter = e.target.value; this.renderTable(); };
+    $('#reqSearch').oninput = e => { this.search = e.target.value; this.renderTable(); };
+    $('#reqExportBtn').onclick = () => this.exportCSV();
+
+    $('#matWhSel').onchange = e => { this.matWhFilter = e.target.value; this.renderMaterialTable(); };
+    $('#matSearch').oninput = e => { this.matSearch = e.target.value; this.renderMaterialTable(); };
+    $('#matExportBtn').onclick = () => this.exportMaterialCSV();
+  },
+
+  renderTable() {
+    const qNorm = norm(this.search);
+    const filtered = App.model.requests.filter(q => {
+      if (this.mode === 'open' && q.done) return false;
+      if (this.mode === 'done' && !q.done) return false;
+      if (this.typeFilter !== 'all' && q.type !== this.typeFilter) return false;
+      if (this.statusFilter !== 'all') {
+        if (this.statusFilter === 'overdue' && q.status !== 'overdue') return false;
+        if (this.statusFilter === 'soon' && q.status !== 'soon') return false;
+        if (this.statusFilter === 'noupdate' && !q.noUpdate) return false;
+      }
+      if (this.wsFilter !== 'all' && q.workshop !== this.wsFilter) return false;
+      if (qNorm) {
+        const full = norm(`${q.id} ${q.item} ${q.code} ${q.workshop} ${q.receiver} ${q.statusLabel} ${q.reasonText}`);
+        if (!full.includes(qNorm)) return false;
+      }
+      return true;
+    });
+
+    const modeTxt = this.mode === 'open' ? 'Đang xử lý (Chưa hoàn thành)' : 'Đã hoàn thành';
+    $('#reqNote').textContent = `Chế độ "${modeTxt}": hiển thị ${filtered.length} phiếu đề xuất`;
+
+    $('#reqTable').innerHTML = `
+      <thead>
+        <tr>
+          <th>Mã phiếu</th>
+          <th>Tên vật tư / Hạng mục</th>
+          <th>Mã TB</th>
+          <th>Xưởng</th>
+          <th>Nội dung</th>
+          <th>Ngày tiếp nhận</th>
+          <th>Người tiếp nhận</th>
+          <th>Tình trạng</th>
+          <th>Tiến độ – Nguyên nhân</th>
+          <th>Ngày nhận / Hạn</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filtered.length ? filtered.map(q => {
+          const rowCls = !q.done && q.status === 'overdue' ? 'row-over' : !q.done && q.status === 'soon' ? 'row-soon' : '';
+          return `
+          <tr class="${rowCls}">
+            <td class="nowrap"><b>${esc(q.id || '—')}</b></td>
+            <td><b>${esc(q.item)}</b></td>
+            <td class="nowrap">${q.code ? (q.dev ? `<a class="link" onclick="openDevice('${esc(q.code)}')">${esc(q.code)}</a>` : `<span style="color:#f87171" title="Không tìm thấy mã này trong DS TB">${esc(q.code)} ⚠️</span>`) : '<span class="muted">—</span>'}</td>
+            <td>${esc(q.workshop)}</td>
+            <td><span class="pill" style="--c:${q.type==='MH'?'#0284c7':'#2563eb'}">${esc(q.kind || q.typeLabel)}</span></td>
+            <td class="nowrap">${q.dateD ? fmtDate(q.dateD) : esc(q.date)}</td>
+            <td>${esc(q.receiver)}<br><small class="muted">${esc(q.position)}</small></td>
+            <td class="nowrap">
+              <span class="pill" style="--c:${q.done ? 'var(--green)' : '#ea580c'}">${q.done ? '✓ Đã hoàn thành' : '⏳ Chưa hoàn thành'}</span>
+            </td>
+            <td class="wrap small"><b>${esc(q.reasonText || '—')}</b></td>
+            <td class="nowrap">${q.done
+              ? (q.doneD ? `<b style="color:var(--green)">Nhận: ${fmtDate(q.doneD)}</b>` : '<span style="color:var(--green)">Đã xong</span>')
+              : `${q.dueD ? fmtDate(q.dueD) : '—'}${q.dueEstimated ? '<small class="muted"> (dự kiến)</small>' : ''}<br>${daysText(q.daysLeft)}`
+            }</td>
+          </tr>`;
+        }).join('') : `<tr><td colspan="10" class="empty">Không có tờ trình đề xuất nào ở mục "${modeTxt}".</td></tr>`}
+      </tbody>
+    `;
+  },
+
+  renderMaterialTable() {
+    const mats = App.model.materials || [];
+    const qNorm = norm(this.matSearch);
+    const filtered = mats.filter(m => {
+      if (this.mode === 'open' && m.done) return false;
+      if (this.mode === 'done' && !m.done) return false;
+      if (this.matWhFilter === 'pending' && m.inWarehouse) return false;
+      if (this.matWhFilter === 'in_wh' && !m.inWarehouse) return false;
+      if (this.matWhFilter === 'in_ws' && !m.inWorkshop) return false;
+      if (this.matWhFilter === 'not_ws' && m.inWorkshop) return false;
+      if (qNorm) {
+        const full = norm(`${m.stt} ${m.item} ${m.spec} ${m.warehouseLabel} ${m.workshopLabel}`);
+        if (!full.includes(qNorm)) return false;
+      }
+      return true;
+    });
+
+    const modeTxt = this.mode === 'open' ? 'Đang xử lý (Chưa nhập về)' : 'Đã hoàn thành (Đã nhập về Kho / Xưởng)';
+    $('#matNote').textContent = `Chế độ "${modeTxt}": hiển thị ${filtered.length} / ${mats.length} mục vật tư đề nghị`;
+
+    $('#matTable').innerHTML = `
+      <thead>
+        <tr>
+          <th>STT</th>
+          <th>Loại vật tư / Tên vật tư</th>
+          <th>Quy cách / Thông số</th>
+          <th>Số lượng đề nghị</th>
+          <th>Ngày đề nghị</th>
+          <th>Tình trạng (Kho công ty)</th>
+          <th>Ngày nhập kho</th>
+          <th>Xác nhận (Nhận về Xưởng)</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filtered.length ? filtered.map(m => `
+          <tr>
+            <td class="nowrap">${esc(m.stt)}</td>
+            <td><b>${esc(m.item)}</b></td>
+            <td>${esc(m.spec || '—')}</td>
+            <td class="nowrap"><b>${esc(m.qty)}</b></td>
+            <td class="nowrap">${m.dateD ? fmtDate(m.dateD) : esc(m.date || '—')}</td>
+            <td class="nowrap">
+              <span class="pill" style="--c:${m.inWarehouse ? 'var(--green)' : '#ea580c'}">
+                ${m.inWarehouse ? '✓ ' + esc(m.warehouseLabel) : '⏳ ' + esc(m.warehouseLabel)}
+              </span>
+            </td>
+            <td class="nowrap">${m.warehouseDateD ? fmtDate(m.warehouseDateD) : esc(m.warehouseDate || '—')}</td>
+            <td class="nowrap">
+              <span class="pill" style="--c:${m.inWorkshop ? '#2563eb' : '#64748b'}">
+                ${m.inWorkshop ? '🏭 Đã nhận về Xưởng' : '⏳ ' + esc(m.workshopLabel)}
+              </span>
+            </td>
+          </tr>
+        `).join('') : `<tr><td colspan="8" class="empty">Không có vật tư nào ở mục "${modeTxt}".</td></tr>`}
+      </tbody>
+    `;
+  },
+
+  renderRepairTable() {
+    const list = App.model.repairs.filter(r => this.mode === 'open' ? !r.done : r.done);
+    $('#repairTable').innerHTML = `
+      <thead>
+        <tr>
+          <th>Mã TB</th>
+          <th>Tên thiết bị</th>
+          <th>Hạng mục bảo trì / sửa chữa</th>
+          <th>Người phụ trách</th>
+          <th>Nội dung thực hiện</th>
+          <th>Tiến độ bảo trì</th>
+          <th>Ngày bắt đầu</th>
+          <th>Thời hạn</th>
+          <th>Ngày hoàn thành</th>
+          <th>Ghi chú</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${list.length ? list.map(r => `
+          <tr class="${r.overdue ? 'row-over' : ''}">
+            <td class="nowrap"><a class="link" onclick="openDevice('${esc(r.code)}')"><b>${esc(r.code)}</b></a></td>
+            <td><b>${esc(r.name)}</b></td>
+            <td>${esc(r.task)}</td>
+            <td>${esc(r.owner || '—')}</td>
+            <td class="wrap small">${esc(r.content || '—')}</td>
+            <td class="wrap small">${progressBar(r.pct, r.done ? 'var(--green)' : 'var(--maint)')}<div class="small muted">${esc(r.progress || '')}</div></td>
+            <td class="nowrap">${esc(r.start || '—')}</td>
+            <td class="nowrap">${esc(r.due || '—')}${!r.done && r.daysLeft != null ? '<br>' + daysText(r.daysLeft) : ''}</td>
+            <td class="nowrap">${r.done ? `<span class="pill" style="--c:var(--green)">✓ ${esc(r.doneDate || 'Đã xong')}</span>` : '<span class="pill" style="--c:#ea580c">Chưa hoàn thành</span>'}</td>
+            <td class="wrap small">${esc(r.note || '—')}</td>
+          </tr>
+        `).join('') : `<tr><td colspan="10" class="empty">Không có hạng mục SC-BD nào ở mục "${this.mode === 'open' ? 'Đang xử lý' : 'Đã hoàn thành'}".</td></tr>`}
+      </tbody>
+    `;
+  },
+
+  exportCSV() {
+    const rows = [
+      ['Mã phiếu', 'Tên vật tư', 'Mã TB', 'Xưởng', 'Nội dung đề xuất', 'Ngày tiếp nhận', 'Người tiếp nhận', 'Chức vụ', 'Tình trạng', 'Tiến độ - Nguyên nhân', 'Ngày nhận'],
+      ...App.model.requests.map(q => [
+        q.id, q.item, q.code, q.workshop, q.kind, q.dateD ? fmtDate(q.dateD) : q.date,
+        q.receiver, q.position, q.statusLabel, q.reasonText, q.doneD ? fmtDate(q.doneD) : q.doneDate
+      ])
+    ];
+    downloadFile(`to_trinh_de_xuat_${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  },
+
+  exportMaterialCSV() {
+    const rows = [
+      ['STT', 'Tên Vật Tư', 'Quy cách', 'Số lượng đề nghị', 'Ngày đề nghị', 'Tình Trạng (Kho)', 'Ngày nhập kho', 'Xác nhận (Xưởng)'],
+      ...(App.model.materials || []).map(m => [
+        m.stt, m.item, m.spec, m.qty, m.dateD ? fmtDate(m.dateD) : m.date,
+        m.warehouseLabel, m.warehouseDateD ? fmtDate(m.warehouseDateD) : m.warehouseDate, m.workshopLabel
+      ])
+    ];
+    downloadFile(`vat_tu_de_nghi_${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  }
+};
+
+/* ---------------------------------------------------------------------
+ *  ANALYSIS VIEW (TAB PHÂN TÍCH & ĐÁNH GIÁ)
+ * --------------------------------------------------------------------- */
+const AnalysisView = {
+  render() {
+    const M = App.model;
+    const okDevs = M.devices.filter(d => d.state === 'ok').length;
+    const totalDevs = M.devices.length || 1;
+    const overdueReqs = M.requests.filter(q => q.status === 'overdue').length;
+    const overdueMaint = M.devices.filter(d => d.state === 'overdue').length;
+
+    // Tính điểm sức khoẻ hệ thống (0 - 100)
+    let health = 100;
+    health -= (overdueMaint * 12);
+    health -= (M.devices.filter(d => d.state === 'broken').length * 15);
+    health -= (overdueReqs * 5);
+    health = Math.max(10, Math.min(100, Math.round(health)));
+
+    const hColor = health >= 80 ? 'var(--green)' : health >= 55 ? 'var(--due)' : 'var(--bad)';
+
+    $('#healthScore').innerHTML = `
+      <div class="score">
+        <div class="big" style="color:${hColor}">${health}<small style="font-size:18px">/100</small></div>
+        <ul>
+          <li><b>${okDevs}/${totalDevs}</b> thiết bị hoạt động bình thường.</li>
+          <li><b>${overdueMaint}</b> thiết bị quá hạn bảo dưỡng chu kỳ.</li>
+          <li><b>${overdueReqs}</b> phiếu vật tư/sửa chữa đang quá hạn.</li>
+        </ul>
+      </div>
+    `;
+
+    // Tải công việc 8 tuần tới
+    this.renderLoadChart();
+    // Tuổi thọ phiếu đề nghị
+    this.renderAgingChart();
+
+    // Vấn đề ảnh hưởng sản xuất
+    this.renderOpsIssues();
+    // Điểm số liệu cần kiểm tra lại
+    this.renderDataIssues();
+    // Gợi ý biện pháp khắc phục
+    this.renderSuggestions();
+  },
+
+  renderLoadChart() {
+    const weeks = Array.from({ length: 8 }, (_, i) => ({ week: `T+${i + 1}`, count: 0 }));
+    const today = todayD();
+    App.model.devices.forEach(d => {
+      if (d.nextMaintD) {
+        const diff = diffDays(today, d.nextMaintD);
+        if (diff >= 0 && diff < 56) {
+          const w = Math.floor(diff / 7);
+          if (weeks[w]) weeks[w].count++;
+        }
+      }
+    });
+    const max = Math.max(1, ...weeks.map(w => w.count));
+    $('#loadChart').innerHTML = `
+      <div class="vchart">
+        ${weeks.map(w => `
+          <div class="col">
+            <b>${w.count}</b>
+            <div class="b" style="height:${(w.count / max) * 100}%"></div>
+            <small>${w.week}</small>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  },
+
+  renderAgingChart() {
+    const buckets = [
+      { l: '< 7 ngày', c: 0 },
+      { l: '7-14 ng', c: 0 },
+      { l: '15-30 ng', c: 0 },
+      { l: '30-60 ng', c: 0 },
+      { l: '> 60 ng', c: 0 }
+    ];
+    App.model.requests.filter(q => !q.done).forEach(q => {
+      const age = q.age || 0;
+      if (age < 7) buckets[0].c++;
+      else if (age <= 14) buckets[1].c++;
+      else if (age <= 30) buckets[2].c++;
+      else if (age <= 60) buckets[3].c++;
+      else buckets[4].c++;
+    });
+    const max = Math.max(1, ...buckets.map(b => b.c));
+    $('#agingChart').innerHTML = `
+      <div class="vchart">
+        ${buckets.map(b => `
+          <div class="col">
+            <b>${b.c}</b>
+            <div class="b" style="height:${(b.c / max) * 100}%;background:linear-gradient(180deg,#f97316,#dc2626)"></div>
+            <small>${b.l}</small>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  },
+
+  renderOpsIssues() {
+    const issues = [];
+    // 1. Bơm cao áp B trễ tiến độ
+    const bca = App.model.repairs.find(r => r.code === 'B-CA-B' && !r.done);
+    if (bca) {
+      issues.push({
+        title: 'Bơm Cao Áp B trễ tiến độ bảo trì – Rủi ro gián đoạn tháp sấy',
+        sev: 'high',
+        desc: `Bơm Cao Áp B (55kW) đang chờ vật tư (ốc lục giác chìm, phích piston) và tiện nhông trung gian. Hạn hoàn thành gốc là 31/10/2026. Đây là máy dự phòng trọng yếu cho Bơm Cao Áp A; nếu Bơm A gặp sự cố thì toàn bộ tháp sấy sẽ ngừng chạy.`,
+        chips: ['B-CA-B', 'B-CA-A', 'Tháp sấy']
+      });
+    }
+
+    // 2. Tồn đọng đề nghị mua vật tư quá hạn lâu ngày
+    const oldMh = App.model.requests.filter(q => q.type === 'MH' && !q.done && (q.age > 45 || q.status === 'overdue'));
+    if (oldMh.length) {
+      issues.push({
+        title: `Có ${oldMh.length} phiếu đề xuất mua vật tư bị nghẽn ở khâu duyệt giá / đặt hàng`,
+        sev: 'high',
+        desc: `Các vật tư thiết yếu như Bơm hương (B-HL), module cân rung (BTĐ-02) đã đề xuất nhiều tháng nhưng vẫn ở trạng thái "Đang đợi duyệt giá" hoặc "Đang lên kế hoạch". Việc thiếu vật tư dự phòng trực tiếp kéo dài thời gian máy dừng.`,
+        chips: oldMh.map(q => q.id)
+      });
+    }
+
+    // 3. Thiết bị không có chu kỳ hoặc ngày bảo trì gần nhất
+    const noPlan = App.model.devices.filter(d => d.noSchedule && d.state !== 'off');
+    if (noPlan.length) {
+      issues.push({
+        title: `Có ${noPlan.length} thiết bị chưa ghi nhận lịch bảo dưỡng gần nhất`,
+        sev: 'med',
+        desc: `Hệ thống không thể tính toán ngày đến hạn bảo dưỡng kế tiếp cho các thiết bị này (như Băng tải BT-01, BT-02, Máy nén NK-01...), dẫn đến nguy cơ bảo trì bị động (hư mới sửa).`,
+        chips: noPlan.slice(0, 8).map(d => d.code)
+      });
+    }
+
+    $('#opsIssues').innerHTML = issues.map(iss => `
+      <div class="issue" style="--c:${iss.sev==='high'?'var(--bad)':'var(--due)'}">
+        <div class="ic">${iss.sev==='high'?'🚨':'⚠️'}</div>
+        <div style="flex:1">
+          <div class="t">${esc(iss.title)} <span class="sev ${iss.sev}">${iss.sev==='high'?'Nghiêm trọng':'Trung bình'}</span></div>
+          <div class="d">${esc(iss.desc)}</div>
+          <div class="chips">${iss.chips.map(c => `<span class="chip" onclick="openDevice('${esc(c)}')">${esc(c)}</span>`).join('')}</div>
+        </div>
+      </div>
+    `).join('') || '<div class="empty">Không có vấn đề vận hành nghiêm trọng.</div>';
+  },
+
+  renderDataIssues() {
+    const errs = [];
+    // Sai lệch mã thiết bị giữa 2 sheet
+    App.model.requests.forEach(q => {
+      if (q.code && !q.dev) {
+        errs.push(`Phiếu <b>${esc(q.id)}</b>: mã thiết bị <code>${esc(q.code)}</code> không khớp mã nào trong sheet DS TB ${q.codeSuggest ? `(Gợi ý sửa thành: <b>${esc(q.codeSuggest)}</b>)` : ''}`);
+      }
+    });
+    // Trùng lặp hoặc thiếu thông tin
+    App.model.devices.forEach(d => {
+      if (!d.code) errs.push(`Dòng ${d._row} trong sheet DS TB: Thiếu Mã thiết bị (Tên: ${esc(d.name)})`);
+    });
+
+    $('#dataIssues').innerHTML = errs.length ? `<ul>${errs.map(e => `<li>${e}</li>`).join('')}</ul>` : '<div class="empty">Dữ liệu giữa 2 Google Sheet rất đồng bộ.</div>';
+  },
+
+  renderSuggestions() {
+    $('#suggestions').innerHTML = `
+      <ol style="padding-left:18px;margin:0;line-height:1.8;font-size:13px">
+        <li><b>Ưu tiên hoàn thiện gia công nhông và mua phớt Bơm B-CA-B:</b> Đảm bảo hệ thống bơm cao áp có dự phòng 100% cho Tháp sấy.</li>
+        <li><b>Thiết lập quy chế duyệt giá vật tư khẩn cấp:</b> Giới hạn thời gian duyệt giá báo giá vật tư thay thế không quá 5 ngày làm việc đối với thiết bị chuyền đóng gói và pha kem.</li>
+        <li><b>Chuẩn hoá lại mã thiết bị trên phiếu đề xuất:</b> Hướng dẫn nhân viên kỹ thuật tra cứu mã chuẩn (VD: dùng <code>TĐ-50-01</code> thay vì ghi nhầm <code>TĐ--50-01</code> hay ghi tắt <code>BECKEM</code>).</li>
+        <li><b>Cập nhật ngày bảo dưỡng ban đầu cho toàn bộ Băng tải &amp; Thùng quay:</b> Điền ngày bảo dưỡng gần nhất vào cột L sheet "DS TB" để kích hoạt tính năng cảnh báo tự động trước 7 ngày.</li>
+      </ol>
+    `;
+  }
+};
+
+/* ---------------------------------------------------------------------
+ *  DEVICES VIEW (TAB DANH SÁCH THIẾT BỊ)
+ * --------------------------------------------------------------------- */
+const DevicesView = {
+  areaFilter: 'all',
+  stateFilter: 'all',
+  search: '',
+
+  render() {
+    const devs = App.model.devices;
+    const areas = [...new Set(devs.map(d => d.area).filter(Boolean))];
+
+    $('#devAreaSel').innerHTML = `<option value="all">Mọi khu vực</option>` + areas.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join('');
+    $('#devAreaSel').value = this.areaFilter;
+
+    $('#devStateSel').innerHTML = `<option value="all">Mọi tình trạng</option>` + Object.entries(STATES).map(([k, s]) => `<option value="${k}">${s.label}</option>`).join('');
+    $('#devStateSel').value = this.stateFilter;
+
+    this.bindEvents();
+    this.renderCatFiles();
+    this.renderTable();
+  },
+
+  renderCatFiles() {
+    const el = $('#catFilesBox');
+    if (!el) return;
+    const catFiles = (App.raw && App.raw.historyFiles) || {};
+    const histDir = (App.raw && App.raw.historyDir) || '';
+    const counts = {};
+    App.model.history.forEach(h => {
+      const c = h.category || detectDeviceCategory(h.code, h.name);
+      counts[c] = (counts[c] || 0) + 1;
+    });
+    const devCounts = {};
+    App.model.devices.forEach(d => {
+      const c = d.category || detectDeviceCategory(d.code, d.name);
+      devCounts[c] = (devCounts[c] || 0) + 1;
+    });
+    el.innerHTML = `
+      <div class="muted small" style="margin-bottom:10px">
+        Mỗi khi thao tác Sửa chữa / Bảo dưỡng trên thiết bị, hệ thống tự động phân loại và lưu vào <b>1 file Google Sheet / Excel riêng cho từng loại thiết bị</b>
+        ${histDir ? `(Thư mục máy tính: <code>${esc(histDir)}</code>)` : `(Tự động tạo trong Google Drive)`}:
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:10px">
+        ${DEVICE_CATEGORIES.map(c => {
+          const f = catFiles[c];
+          const nRec = counts[c] || 0;
+          const nDev = devCounts[c] || 0;
+          return `
+            <div style="background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px">
+              <div style="display:flex;justify-content:space-between;align-items:center">
+                <b>📁 ${esc(c)}</b>
+                <span class="chip">${nDev} máy · ${nRec} lịch sử</span>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px">
+                ${f && f.url ? `<a class="btn sm primary" href="${esc(f.url)}" target="_blank">📊 Mở File Google Sheet / Excel</a>` : ''}
+                ${!IS_GAS ? `<button class="btn sm" onclick="exportCategoryHistoryExcel('${esc(c)}')">📥 Tải Excel (.xlsx)</button>` : ''}
+                <button class="btn sm" onclick="exportCategoryHistoryCSV('${esc(c)}')">⬇ Xuất CSV</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  },
+
+  bindEvents() {
+    $('#devAreaSel').onchange = e => { this.areaFilter = e.target.value; this.renderTable(); };
+    $('#devStateSel').onchange = e => { this.stateFilter = e.target.value; this.renderTable(); };
+    $('#devSearch').oninput = e => { this.search = e.target.value; this.renderTable(); };
+    $('#devExportBtn').onclick = () => this.exportCSV();
+  },
+
+  renderTable() {
+    const qNorm = norm(this.search);
+    const filtered = App.model.devices.filter(d => {
+      if (this.areaFilter !== 'all' && d.area !== this.areaFilter) return false;
+      if (this.stateFilter !== 'all' && d.state !== this.stateFilter) return false;
+      if (qNorm) {
+        const full = norm(`${d.code} ${d.name} ${d.spec} ${d.task} ${d.area} ${d.floor}`);
+        if (!full.includes(qNorm)) return false;
+      }
+      return true;
+    });
+
+    $('#devTable').innerHTML = `
+      <thead>
+        <tr>
+          <th>Mã TB</th>
+          <th>Tên thiết bị</th>
+          <th>Khu vực</th>
+          <th>Tầng</th>
+          <th>Thông số</th>
+          <th>Tình trạng</th>
+          <th>Chu kỳ</th>
+          <th>BD gần nhất</th>
+          <th>Dự kiến kế tiếp</th>
+          <th>Hạng mục bảo trì</th>
+          <th>Phiếu / SC-BD</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filtered.map(d => `
+          <tr>
+            <td class="nowrap"><a class="link" onclick="openDevice('${esc(d.code)}')"><b>${esc(d.code || '—')}</b></a></td>
+            <td><b>${esc(d.name)}</b></td>
+            <td>${esc(d.area)}</td>
+            <td class="nowrap">${esc(d.floor || '—')}</td>
+            <td class="nowrap small">${esc(d.spec || '—')}</td>
+            <td class="nowrap">${pill(d.state)}</td>
+            <td class="nowrap">${esc(d.interval || '—')}</td>
+            <td class="nowrap">${d.lastMaintD ? fmtDate(d.lastMaintD) : '<span class="muted">—</span>'}</td>
+            <td class="nowrap">${d.nextMaintD ? `${fmtDate(d.nextMaintD)}<br><small>${daysText(d.daysLeft)}</small>` : '<span class="muted">—</span>'}</td>
+            <td class="wrap small">${esc(d.task || '—')}</td>
+            <td class="nowrap">${d.openRequests.length ? `<span class="chip" title="Phiếu đề xuất mở">${d.openRequests.length} phiếu</span> ` : ''}${d.openRepairs.length ? `<span class="chip" style="color:var(--maint)" title="Đang SC-BD">${d.openRepairs.length} SC</span>` : ''}</td>
+          </tr>
+        `).join('')}
+      </tbody>
+    `;
+  },
+
+  exportCSV() {
+    const rows = [
+      ['Mã thiết bị', 'Tên thiết bị', 'Khu vực', 'Tầng', 'Thông số', 'Trạng thái', 'Hạng mục bảo trì', 'Bộ phận tiếp nhận', 'Bảo trì gần nhất', 'Chu kỳ', 'Dự kiến kế tiếp', 'Ghi chú'],
+      ...App.model.devices.map(d => [
+        d.code, d.name, d.area, d.floor, d.spec, d.effStatus, d.task, d.recvDept,
+        d.lastMaintD ? fmtDate(d.lastMaintD) : '', d.interval, d.nextMaintD ? fmtDate(d.nextMaintD) : '', d.note
+      ])
+    ];
+    downloadFile(`danh_sach_thiet_bi_${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+  }
+};
+
+/* ---------------------------------------------------------------------
+ *  MODAL CHI TIẾT THIẾT BỊ & GHI LỊCH SỬ SC-BD
+ * --------------------------------------------------------------------- */
+function openDevice(code) {
+  const d = App.model.findDev(code);
+  if (!d) {
+    toast(`Không tìm thấy dữ liệu cho mã thiết bị: ${esc(code)}`, '#f97316');
+    return;
+  }
+  const isViewer = App.user && App.user.role === 'viewer';
+  const cat = d.category || detectDeviceCategory(d.code, d.name);
+  const catFiles = (App.raw && App.raw.historyFiles) || {};
+  const catFile = catFiles[cat];
+
+  const html = `
+    <div class="dv-head">
+      <h2>${esc(d.name)} <span class="muted">(${esc(d.code)})</span></h2>
+      ${pill(d.state)}
+      <span class="chip" title="Nhóm thiết bị để phân loại file lưu lịch sử">📂 Nhóm: ${esc(cat)}</span>
+      <span class="spacer"></span>
+      <button class="btn sm" onclick="locateOnMap('${esc(d.code)}')">📍 Xem trên sơ đồ</button>
+    </div>
+
+    ${!isViewer ? `
+    <div class="card" style="padding:12px 14px;background:linear-gradient(135deg,#1e293b,#0f172a);border-color:#334155">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
+        <div>
+          <b>⚡ Thao tác nhanh trực tiếp trên App:</b>
+          <div class="muted small">Tự động cập nhật trạng thái thiết bị &amp; lưu vào file Google Sheet / Excel riêng của nhóm <b>"${esc(cat)}"</b></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn sm" style="background:#7f1d1d;border-color:#dc2626" onclick="quickAction('${esc(d.code)}','broken')">🔴 Báo hư / Sự cố</button>
+          <button class="btn sm" style="background:#4c1d95;border-color:#8b5cf6" onclick="quickAction('${esc(d.code)}','maint')">🟣 Bắt đầu bảo dưỡng</button>
+          <button class="btn sm" style="background:#14532d;border-color:#16a34a" onclick="quickAction('${esc(d.code)}','done_maint')">✅ Hoàn thành bảo dưỡng</button>
+          <button class="btn sm" style="background:#1e3a8a;border-color:#2563eb" onclick="quickAction('${esc(d.code)}','done_repair')">🔧 Đã sửa xong (Chạy tốt)</button>
+        </div>
+      </div>
+    </div>
+    ` : ''}
+
+    <div class="info-grid card">
+      <div><span>Khu vực</span><b>${esc(d.area)}</b></div>
+      <div><span>Vị trí tầng</span><b>${esc(d.floor || 'Chưa định vị')}</b></div>
+      <div><span>Thông số kỹ thuật</span><b>${esc(d.spec || '—')}</b></div>
+      <div><span>Bộ phận phụ trách</span><b>${esc(d.recvDept || d.execDept || 'Cơ điện')}</b></div>
+      <div><span>Chu kỳ bảo trì</span><b>${esc(d.interval || 'Chưa có')}</b></div>
+      <div><span>Thời gian thực hiện dự kiến</span><b>${esc(d.duration || '—')}</b></div>
+      <div><span>Bảo dưỡng gần nhất</span><b>${d.lastMaintD ? `${fmtDate(d.lastMaintD)} (${d.lastMaintSrc})` : 'Chưa cập nhật'}</b></div>
+      <div><span>Hạn bảo dưỡng tiếp theo</span><b>${d.nextMaintD ? `${fmtDate(d.nextMaintD)} (${daysText(d.daysLeft)})` : 'Chưa xác định'}</b></div>
+    </div>
+
+    <div class="card">
+      <h3>📋 Hạng mục bảo trì định kỳ</h3>
+      <p style="margin:0;font-size:13.5px;line-height:1.6">${esc(d.task || 'Chưa thiết lập nội dung bảo trì.')}</p>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>🛠️ Theo dõi tiến độ Sửa chữa / Bảo dưỡng (Sheet SC-BD)</h3>
+        ${d.repairs.length ? `<div class="alist">${d.repairs.map(r => `
+          <div class="aitem" style="--c:${r.done?'var(--green)':'var(--maint)'}">
+            <div style="flex:1">
+              <div class="t">${esc(r.task || 'Công việc')}</div>
+              <div class="d">${esc(r.content || '')}</div>
+              <div class="d">Người phụ trách: <b>${esc(r.owner || '—')}</b> · Hạn: ${esc(r.due || '—')} ${!r.done ? '(' + daysText(r.daysLeft) + ')' : ''}</div>
+              <div class="d">Tình trạng: <b>${r.done ? `<span style="color:var(--green)">✓ Đã hoàn thành (${esc(r.doneDate || 'xong')})</span>` : `<span style="color:#fb923c">⏳ Chưa hoàn thành</span>`}</b></div>
+              ${r.progress ? `<div class="d">Tiến độ: <b>${esc(r.progress)}</b></div>` : ''}
+              ${r.note ? `<div class="d">Ghi chú: ${esc(r.note)}</div>` : ''}
+              <div style="margin-top:4px">${progressBar(r.pct, r.done?'var(--green)':'var(--maint)')}</div>
+            </div>
+          </div>
+        `).join('')}</div>` : '<div class="empty">Không có lệnh SC-BD nào đang theo dõi.</div>'}
+      </div>
+
+      <div class="card">
+        <h3>📄 Phiếu đề nghị vật tư &amp; sửa chữa liên quan</h3>
+        ${d.requests.length ? `<div class="alist">${d.requests.map(q => `
+          <div class="aitem" style="--c:${q.done?'var(--green)':'#f97316'}">
+            <div style="flex:1">
+              <div class="t"><b>${esc(q.id || 'Phiếu đề xuất')}</b>: ${esc(q.item)} <span class="pill" style="--c:${q.type==='MH'?'#0284c7':'#2563eb'};font-size:10.5px;padding:1px 6px">${esc(q.kind || q.typeLabel)}</span></div>
+              <div class="d">Ngày tiếp nhận: <b>${q.dateD ? fmtDate(q.dateD) : esc(q.date || '—')}</b> · Người nhận: <b>${esc(q.receiver || '—')}</b></div>
+              <div class="d" style="margin-top:4px">
+                • <b>Tình trạng:</b> <span class="pill" style="--c:${q.done ? 'var(--green)' : '#ea580c'};font-size:11px;padding:1px 7px">${esc(q.statusLabel)}</span>
+                ${q.done && q.doneD ? ` <small class="muted">(Ngày nhận: ${fmtDate(q.doneD)})</small>` : ''}
+              </div>
+              <div class="d" style="margin-top:3px">
+                • <b>Tiến độ – Nguyên nhân:</b> <b style="color:${q.done ? '#86efac' : '#fde047'}">${esc(q.reasonText || (q.done ? 'Đã hoàn tất' : 'Chưa ghi nguyên nhân'))}</b>
+              </div>
+            </div>
+            <div class="r">${q.done ? '<span style="color:var(--green);font-weight:700">✓ Hoàn thành</span>' : daysText(q.daysLeft)}</div>
+          </div>
+        `).join('')}</div>` : '<div class="empty">Chưa có phiếu đề nghị nào gắn với mã thiết bị này.</div>'}
+      </div>
+    </div>
+
+    <!-- Lịch sử sửa chữa & bảo dưỡng -->
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px">
+        <div>
+          <h3 style="margin:0">📜 Nhật ký lịch sử sửa chữa &amp; bảo dưỡng – Nhóm: <span style="color:var(--accent)">${esc(cat)}</span></h3>
+          <div class="muted small">Mỗi lần thao tác sẽ tự động lưu vào file riêng của nhóm <b>${esc(cat)}</b> (sheet tổng hợp + tab riêng mã <b>${esc(d.code)}</b>)</div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          ${catFile && catFile.url ? `<a class="btn sm" href="${esc(catFile.url)}" target="_blank">📊 Mở / Tải file Lịch sử (${esc(cat)})</a>` : ''}
+          <button class="btn sm" onclick="exportDeviceHistoryCSV('${esc(d.code)}')">⬇ Xuất Excel/CSV máy ${esc(d.code)}</button>
+          <button class="btn sm" onclick="exportCategoryHistoryCSV('${esc(cat)}')">⬇ Xuất Excel/CSV nhóm ${esc(cat)}</button>
+          ${!isViewer ? `<button class="btn sm primary" onclick="toggleHistoryForm()">+ Ghi nhận bảo trì / sửa chữa</button>` : ''}
+        </div>
+      </div>
+
+      <!-- Form nhập lịch sử -->
+      <div id="newHistWrap" class="card hidden" style="background:var(--bg2);border:1px dashed var(--accent)">
+        <h4 style="margin:0 0 10px" id="histFormTitle">Ghi nhận công việc sửa chữa / bảo dưỡng</h4>
+        <form id="histForm" onsubmit="submitHistory(event, '${esc(d.code)}', '${esc(d.name)}')">
+          <div class="form-grid">
+            <label>Loại công việc
+              <select class="input sm" id="hType" required>
+                <option value="Bảo dưỡng định kỳ">Bảo dưỡng định kỳ</option>
+                <option value="Sửa chữa sự cố">Sửa chữa sự cố</option>
+                <option value="Bắt đầu bảo dưỡng">Bắt đầu vào kỳ bảo dưỡng</option>
+                <option value="Báo hư / Sự cố dừng máy">Báo hư / Sự cố dừng máy</option>
+                <option value="Thay thế vật tư">Thay thế vật tư</option>
+                <option value="Kiểm tra / Hiệu chuẩn">Kiểm tra / Hiệu chuẩn</option>
+              </select>
+            </label>
+            <label>Nhóm thiết bị (File lưu riêng)
+              <select class="input sm" id="hCategory">
+                ${DEVICE_CATEGORIES.map(c => `<option value="${esc(c)}" ${c === cat ? 'selected' : ''}>File: Lịch sử ${esc(c)}</option>`).join('')}
+              </select>
+            </label>
+            <label>Trạng thái thiết bị sau thao tác
+              <select class="input sm" id="hStatusAfter">
+                <option value="Đang sử dụng">Đang sử dụng (Hoạt động tốt)</option>
+                <option value="Đang bảo dưỡng">Đang bảo dưỡng</option>
+                <option value="Đang hư">Đang hư / Chờ sửa chữa</option>
+                <option value="Dự phòng">Dự phòng</option>
+                <option value="Không sử dụng">Không sử dụng</option>
+              </select>
+            </label>
+            <label>Người / Bộ phận thực hiện<input class="input sm" id="hPerformer" value="${esc(d.execDept || d.recvDept || 'Cơ điện')}" placeholder="VD: Cơ điện / Phúc PKT" required></label>
+            <label>Ngày bắt đầu<input class="input sm" type="date" id="hStartDate" value="${isoDate(new Date())}" required></label>
+            <label>Ngày hoàn thành (để trống nếu đang làm)<input class="input sm" type="date" id="hEndDate" value="${isoDate(new Date())}"></label>
+            <label class="full">Nội dung công việc thực hiện / Tình trạng hư hỏng<textarea class="input sm" id="hContent" placeholder="Chi tiết các hạng mục kiểm tra, bảo trì, thay dầu mỡ hoặc nguyên nhân sự cố..." required>${esc(d.task || '')}</textarea></label>
+            <label>Vật tư / phụ tùng thay thế<input class="input sm" id="hParts" placeholder="VD: Vòng bi 6203, Phớt UN 6*14*6..."></label>
+            <label>Chi phí ước tính (VNĐ)<input class="input sm" type="number" id="hCost" placeholder="VD: 1500000"></label>
+            <label class="full">Ghi chú / Đánh giá sau thực hiện<input class="input sm" id="hNote" placeholder="VD: Đã chạy thử có tải ổn định"></label>
+          </div>
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+            <button type="button" class="btn sm" onclick="toggleHistoryForm()">Huỷ</button>
+            <button type="submit" class="btn sm primary">💾 Lưu lịch sử &amp; Xuất vào File Nhóm "${esc(cat)}"</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="timeline" id="histTimeline">
+        ${d.history.length ? d.history.map(h => `
+          <div class="ev">
+            <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+              <div>
+                <b>${esc(h.type || 'Bảo trì')}</b>
+                ${h.statusAfter ? ` · <span class="chip">${esc(h.statusAfter)}</span>` : ''}
+                ${h.category ? ` <small class="muted">[File: ${esc(h.category)}]</small>` : ''}
+              </div>
+              <span class="d">${esc(h.endDate || h.startDate || h.loggedAt)}</span>
+            </div>
+            <div style="font-size:13px;margin:4px 0">${esc(h.content || '—')}</div>
+            <div class="d">
+              ${h.parts ? `Vật tư: <b>${esc(h.parts)}</b> · ` : ''}
+              Thực hiện: <b>${esc(h.performer || '—')}</b>
+              ${h.cost ? ` · Chi phí: <b>${Number(h.cost).toLocaleString('vi-VN')} đ</b>` : ''}
+              ${h.note ? ` · Ghi chú: <i>${esc(h.note)}</i>` : ''}
+              ${h.by ? ` <small>(ghi bởi: ${esc(h.by)})</small>` : ''}
+            </div>
+          </div>
+        `).join('') : '<div class="empty">Chưa có lịch sử bảo dưỡng nào được ghi lại cho thiết bị này. Hãy bấm các nút Thao tác nhanh phía trên để bắt đầu!</div>'}
+      </div>
+    </div>
+  `;
+
+  openModal(html);
+}
+
+function toggleHistoryForm() {
+  $('#newHistWrap').classList.toggle('hidden');
+}
+
+function quickAction(code, mode) {
+  const d = App.model.findDev(code);
+  if (!d) return;
+  const wrap = $('#newHistWrap');
+  if (wrap.classList.contains('hidden')) wrap.classList.remove('hidden');
+  const today = isoDate(new Date());
+  $('#hStartDate').value = today;
+
+  if (mode === 'broken') {
+    $('#histFormTitle').textContent = '🔴 Báo hư / Ghi nhận sự cố thiết bị';
+    $('#hType').value = 'Báo hư / Sự cố dừng máy';
+    $('#hStatusAfter').value = 'Đang hư';
+    $('#hEndDate').value = '';
+    $('#hContent').value = '';
+    $('#hContent').placeholder = 'Mô tả hiện tượng hư hỏng, nguyên nhân sơ bộ...';
+    $('#hContent').focus();
+  } else if (mode === 'maint') {
+    $('#histFormTitle').textContent = '🟣 Bắt đầu đưa thiết bị vào kỳ Bảo dưỡng';
+    $('#hType').value = 'Bắt đầu bảo dưỡng';
+    $('#hStatusAfter').value = 'Đang bảo dưỡng';
+    $('#hEndDate').value = '';
+    $('#hContent').value = d.task || 'Thực hiện bảo dưỡng định kỳ theo kế hoạch';
+    $('#hContent').focus();
+  } else if (mode === 'done_maint') {
+    $('#histFormTitle').textContent = '✅ Hoàn thành Bảo dưỡng định kỳ';
+    $('#hType').value = 'Bảo dưỡng định kỳ';
+    $('#hStatusAfter').value = 'Đang sử dụng';
+    $('#hEndDate').value = today;
+    $('#hContent').value = d.task || 'Đã hoàn thành bảo dưỡng định kỳ, kiểm tra thông số đạt yêu cầu';
+    $('#hContent').focus();
+  } else if (mode === 'done_repair') {
+    $('#histFormTitle').textContent = '🔧 Hoàn thành Sửa chữa – Đưa máy vào hoạt động tốt';
+    $('#hType').value = 'Sửa chữa sự cố';
+    $('#hStatusAfter').value = 'Đang sử dụng';
+    $('#hEndDate').value = today;
+    $('#hContent').value = 'Đã khắc phục xong sự cố, lắp đặt và chạy thử ổn định';
+    $('#hContent').focus();
+  }
+}
+
+function exportDeviceHistoryCSV(code) {
+  const d = App.model.findDev(code);
+  if (!d) return;
+  const rows = [
+    ['Thời điểm ghi', 'Mã thiết bị', 'Tên thiết bị', 'Nhóm thiết bị', 'Loại công việc', 'Ngày bắt đầu', 'Ngày hoàn thành', 'Nội dung thực hiện', 'Vật tư thay thế', 'Người thực hiện', 'Trạng thái sau', 'Chi phí (VNĐ)', 'Ghi chú', 'Người ghi'],
+    ...d.history.map(h => [
+      h.loggedAt, h.code, h.name, h.category || d.category, h.type, h.startDate, h.endDate,
+      h.content, h.parts, h.performer, h.statusAfter, h.cost, h.note, h.by
+    ])
+  ];
+  downloadFile(`Lich_su_${d.code}_${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+}
+
+function exportCategoryHistoryCSV(category) {
+  const list = App.model.history.filter(h => (h.category || detectDeviceCategory(h.code, h.name)) === category);
+  const rows = [
+    ['Thời điểm ghi', 'Mã thiết bị', 'Tên thiết bị', 'Nhóm thiết bị', 'Loại công việc', 'Ngày bắt đầu', 'Ngày hoàn thành', 'Nội dung thực hiện', 'Vật tư thay thế', 'Người thực hiện', 'Trạng thái sau', 'Chi phí (VNĐ)', 'Ghi chú', 'Người ghi'],
+    ...list.map(h => [
+      h.loggedAt, h.code, h.name, category, h.type, h.startDate, h.endDate,
+      h.content, h.parts, h.performer, h.statusAfter, h.cost, h.note, h.by
+    ])
+  ];
+  const safe = category.replace(/[\\/:*?"<>|]/g, '-');
+  downloadFile(`Lich_su_Nhom_${safe}_${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
+}
+
+async function exportCategoryHistoryExcel(category) {
+  const list = App.model.history.filter(h => (h.category || detectDeviceCategory(h.code, h.name)) === category);
+  try {
+    loading(true);
+    const res = await fetch('/api/exportExcel', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, records: list })
+    });
+    if (!res.ok) throw new Error('Không xuất được file Excel');
+    const blob = await res.blob();
+    const safe = category.replace(/[\\/:*?"<>|]/g, '-');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `Lich_su_${safe}_${isoDate(new Date())}.xlsx`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  } catch (e) {
+    toast('Lỗi xuất Excel: ' + esc(e.message), '#dc2626');
+  } finally {
+    loading(false);
+  }
+}
+
+async function submitHistory(e, code, name) {
+  e.preventDefault();
+  const rec = {
+    code,
+    name,
+    category: $('#hCategory') ? $('#hCategory').value : detectDeviceCategory(code, name),
+    type: $('#hType').value,
+    statusAfter: $('#hStatusAfter').value,
+    startDate: $('#hStartDate').value,
+    endDate: $('#hEndDate').value,
+    content: $('#hContent').value.trim(),
+    parts: $('#hParts').value.trim(),
+    performer: $('#hPerformer').value.trim(),
+    cost: $('#hCost').value,
+    note: $('#hNote').value.trim()
+  };
+
+  loading(true);
+  try {
+    const res = await api('apiAddHistory', App.token, rec);
+    if (res && res.ok) {
+      const fInfo = res.categoryFile;
+      toast(`✅ Đã lưu lịch sử vào file riêng nhóm <b>"${esc(rec.category)}"</b>${fInfo && fInfo.fileName ? ` (${esc(fInfo.fileName)})` : ''}`, '#16a34a');
+      App.raw.history = res.history;
+      if (res.historyFiles) App.raw.historyFiles = res.historyFiles;
+      App.rebuild();
+      openDevice(code);
+    }
+  } catch (err) {
+    handleErr(err);
+  } finally {
+    loading(false);
+  }
+}
+
+function locateOnMap(code) {
+  closeModal();
+  // Tìm xem thiết bị nằm ở tầng nào
+  for (const f of App.layout.floors) {
+    if (f.devices.some(p => codeKey(p.c) === codeKey(code))) {
+      MapView.floor = f.id;
+      break;
+    }
+  }
+  // Chuyển sang Tab sơ đồ
+  $$('#tabs button')[0].click();
+  MapView.search = code;
+  $('#mapSearch').value = code;
+  MapView.render();
+}
+
+/* ---------------------------------------------------------------------
+ *  MODAL QUẢN LÝ NGƯỜI DÙNG & PHÂN QUYỀN (CHỈ ADMIN)
+ * --------------------------------------------------------------------- */
+async function openUsersManagerModal() {
+  loading(true);
+  try {
+    const users = await api('apiGetUsers', App.token);
+    renderUsersManagerModal(users || []);
+  } catch (e) {
+    handleErr(e);
+  } finally {
+    loading(false);
+  }
+}
+
+function renderUsersManagerModal(users) {
+  const roleBadge = r => {
+    if (r === 'admin') return `<span class="pill" style="--c:#dc2626">🔑 Quản trị (Toàn quyền)</span>`;
+    if (r === 'editor') return `<span class="pill" style="--c:#2563eb">🔧 Thao tác &amp; Cập nhật SC-BD</span>`;
+    return `<span class="pill" style="--c:#64748b">👁️ Chỉ xem (Theo dõi)</span>`;
+  };
+  const html = `
+    <h2>👥 Quản lý danh sách Email truy cập &amp; Phân quyền</h2>
+    <p class="muted small" style="margin-top:-6px;margin-bottom:12px">
+      Chỉ những địa chỉ Email có trong danh sách dưới đây mới đăng nhập được vào Web App.
+      Bạn có thể phân quyền <b>Chỉ xem (Theo dõi)</b> hoặc <b>Được phép thao tác, cập nhật bảo dưỡng – sửa chữa</b> cho từng email.
+    </p>
+
+    <div class="card" style="background:linear-gradient(135deg,#0f172a,#1e293b);border:1px solid #38bdf866">
+      <h3 style="margin:0 0 6px;color:#38bdf8">🌐 Đường link chia sẻ Web App cho mọi người</h3>
+      <div style="font-size:13px;line-height:1.7">
+        • <b>Link Web App chính thức (gửi qua Zalo / Email cho điện thoại &amp; máy tính):</b><br>
+        <code>${esc(location.origin + location.pathname)}</code>
+        <button class="btn sm primary" onclick="navigator.clipboard.writeText(location.origin + location.pathname);toast('Đã copy link Web App!')">📋 Copy link</button>
+        ${/^(localhost|127\.|192\.168\.)/.test(location.hostname) ? `<br>• <b>Link mạng LAN/WiFi công ty:</b> <code>http://192.168.1.242:3000</code> <button class="btn sm" onclick="navigator.clipboard.writeText('http://192.168.1.242:3000');toast('Đã copy link LAN')">📋 Copy</button>` : ''}
+      </div>
+      ${App.raw && App.raw.mode === 'vercel-readonly' ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#7c2d1255;border:1px solid #f97316;font-size:12.5px;color:#fed7aa">⚠️ <b>Chế độ Xem trực tuyến:</b> Chưa kết nối <code>APPS_SCRIPT_URL</code> trên Vercel nên chưa thể lưu tài khoản mới hoặc ghi lịch sử trực tiếp lên Google Sheets. Hãy hoàn tất <b>Bước 3</b> trong <code>HUONG_DAN_DEPLOY_WEB.md</code> (2 phút) để kích hoạt lưu dữ liệu 2 chiều vĩnh viễn!</div>` : ''}
+    </div>
+
+    <div class="card" style="background:var(--bg2);border:1px dashed var(--accent)">
+      <h3 style="margin:0 0 10px">+ Thêm / Cập nhật tài khoản Email được phép truy cập</h3>
+      <form id="userMgrForm" onsubmit="submitSaveUser(event)">
+        <div class="form-grid">
+          <label>Địa chỉ Email được cấp quyền
+            <input class="input sm" type="email" id="uEmail" placeholder="VD: nguyenvana@gmail.com" required>
+          </label>
+          <label>Họ tên / Bộ phận
+            <input class="input sm" type="text" id="uName" placeholder="VD: Anh Phúc (P. Kỹ Thuật)" required>
+          </label>
+          <label>Cấp quyền trên App
+            <select class="input sm" id="uRole">
+              <option value="viewer">👁️ Chỉ xem – Theo dõi số liệu, sơ đồ, cảnh báo (Không được sửa)</option>
+              <option value="editor">🔧 Được thao tác – Báo hư, ghi nhận Bảo dưỡng / Sửa chữa trên App</option>
+              <option value="admin">🔑 Quản trị viên – Toàn quyền (Chỉnh sửa sơ đồ + Phân quyền Email)</option>
+            </select>
+          </label>
+          <label>Mật khẩu đăng nhập (để trống nếu chỉ sửa tên/quyền)
+            <input class="input sm" type="text" id="uPass" placeholder="Nhập mật khẩu cấp cho người này">
+          </label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+          <button type="submit" class="btn sm primary">💾 Lưu / Cấp quyền Email này</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card">
+      <h3>📋 Danh sách các Email đang được cấp quyền (${users.length} người)</h3>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th>Email đăng nhập</th>
+              <th>Họ tên / Bộ phận</th>
+              <th>Quyền hạn trên App</th>
+              <th>Trạng thái</th>
+              <th>Thao tác</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${users.map(u => `
+              <tr>
+                <td><b>${esc(u.email)}</b></td>
+                <td>${esc(u.name || '—')}</td>
+                <td>${roleBadge(u.role)}</td>
+                <td>${u.active ? '<span style="color:var(--green)">● Đang hoạt động</span>' : '<span style="color:var(--bad)">● Đã khoá</span>'}</td>
+                <td class="nowrap">
+                  <button class="btn sm" onclick="fillUserForm('${esc(u.email)}','${esc(u.name || '')}','${esc(u.role)}')">✏️ Sửa quyền / Đổi pass</button>
+                  ${u.email !== (App.user && App.user.email) ? `<button class="btn sm danger" onclick="deleteUserAccount('${esc(u.email)}')">Xoá</button>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+  openModal(html);
+}
+
+function fillUserForm(email, name, role) {
+  $('#uEmail').value = email;
+  $('#uName').value = name;
+  $('#uRole').value = role;
+  $('#uPass').value = '';
+  $('#uPass').placeholder = 'Nhập mật khẩu mới (hoặc để trống để giữ nguyên)';
+  $('#uEmail').focus();
+}
+
+async function submitSaveUser(e) {
+  e.preventDefault();
+  const payload = {
+    email: $('#uEmail').value.trim(),
+    name: $('#uName').value.trim(),
+    role: $('#uRole').value,
+    password: $('#uPass').value.trim(),
+    active: true
+  };
+  loading(true);
+  try {
+    const users = await api('apiSaveUser', App.token, payload);
+    toast(`✅ Đã lưu phân quyền cho <b>${esc(payload.email)}</b>`, '#16a34a');
+    renderUsersManagerModal(users);
+  } catch (err) {
+    handleErr(err);
+  } finally {
+    loading(false);
+  }
+}
+
+async function deleteUserAccount(email) {
+  if (!confirm(`Bạn có chắc muốn thu hồi quyền truy cập của "${email}"?`)) return;
+  loading(true);
+  try {
+    const users = await api('apiDeleteUser', App.token, email);
+    toast(`Đã xoá quyền truy cập của ${esc(email)}`);
+    renderUsersManagerModal(users);
+  } catch (err) {
+    handleErr(err);
+  } finally {
+    loading(false);
+  }
+}
+
+/* ---------------------------------------------------------------------
+ *  MODAL ĐỔI MẬT KHẨU & CÀI ĐẶT
+ * --------------------------------------------------------------------- */
+function openPasswordModal() {
+  const html = `
+    <h2>🔑 Đổi mật khẩu đăng nhập</h2>
+    <form id="pwForm" onsubmit="submitChangePassword(event)">
+      <div class="form-grid" style="grid-template-columns:1fr">
+        <label>Mật khẩu hiện tại<input class="input" type="password" id="oldPw" required></label>
+        <label>Mật khẩu mới (ít nhất 6 ký tự)<input class="input" type="password" id="newPw" required minlength="6"></label>
+        <label>Xác nhận mật khẩu mới<input class="input" type="password" id="cfmPw" required minlength="6"></label>
+      </div>
+      <div id="pwErr" class="form-error" style="margin-top:8px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button type="button" class="btn" onclick="closeModal()">Huỷ</button>
+        <button type="submit" class="btn primary">Đổi mật khẩu</button>
+      </div>
+    </form>
+  `;
+  openModal(html);
+}
+
+async function submitChangePassword(e) {
+  e.preventDefault();
+  const oldPw = $('#oldPw').value;
+  const newPw = $('#newPw').value;
+  const cfmPw = $('#cfmPw').value;
+  const errEl = $('#pwErr');
+  errEl.textContent = '';
+  if (newPw !== cfmPw) {
+    errEl.textContent = 'Mật khẩu xác nhận không khớp.';
+    return;
+  }
+  loading(true);
+  try {
+    await api('apiChangePassword', App.token, oldPw, newPw);
+    closeModal();
+    toast('✅ Đã đổi mật khẩu thành công', '#16a34a');
+  } catch (err) {
+    errEl.textContent = err.message || 'Lỗi đổi mật khẩu';
+  } finally {
+    loading(false);
+  }
+}
+
+function openSettingsModal() {
+  const s = App.settings;
+  const html = `
+    <h2>⚙️ Cài đặt hệ thống &amp; Thông số cảnh báo</h2>
+    <div class="form-grid">
+      <label>Cảnh báo bảo dưỡng thiết bị trước (ngày)
+        <input class="input sm" type="number" id="setWarnDays" value="${s.warnDays}" min="1" max="90">
+      </label>
+      <label>Cảnh báo phiếu đề nghị trước hạn (ngày)
+        <input class="input sm" type="number" id="setReqWarnDays" value="${s.reqWarnDays}" min="1" max="30">
+      </label>
+      <label>Thời gian xử lý Sửa chữa mặc định (ngày)
+        <input class="input sm" type="number" id="setDueSC" value="${s.dueSC}" min="1" max="60">
+      </label>
+      <label>Thời gian Mua sắm vật tư mặc định (ngày)
+        <input class="input sm" type="number" id="setDueMH" value="${s.dueMH}" min="1" max="180">
+      </label>
+      <label>Tần suất tự động đồng bộ Google Sheet (giây)
+        <input class="input sm" type="number" id="setRefreshSec" value="${s.refreshSec}" min="15" max="3600">
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px">
+      <button class="btn" onclick="closeModal()">Đóng</button>
+      <button class="btn primary" onclick="saveSettingsForm()">💾 Lưu cài đặt</button>
+    </div>
+  `;
+  openModal(html);
+}
+
+function saveSettingsForm() {
+  App.settings.warnDays = +$('#setWarnDays').value || 7;
+  App.settings.reqWarnDays = +$('#setReqWarnDays').value || 3;
+  App.settings.dueSC = +$('#setDueSC').value || 14;
+  App.settings.dueMH = +$('#setDueMH').value || 30;
+  App.settings.refreshSec = +$('#setRefreshSec').value || 60;
+  saveSettings(App.settings);
+  App.startSync();
+  App.rebuild();
+  closeModal();
+  toast('Đã lưu cấu hình cảnh báo');
+}
+
+/* --------------------------- Modal chung ----------------------------- */
+function openModal(contentHtml) {
+  $('#modalBody').innerHTML = contentHtml;
+  $('#modal').classList.remove('hidden');
+}
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  $('#modalBody').innerHTML = '';
+}
+function handleErr(e) {
+  console.error(e);
+  if (e && e.message === 'SESSION_EXPIRED') {
+    toast('Phiên đăng nhập đã hết hạn, vui lòng đăng nhập lại.', '#dc2626');
+    App.showLogin();
+    return;
+  }
+  toast(e && e.message ? e.message : String(e), '#dc2626');
+}
+
+// Khởi chạy ứng dụng
+if (document.readyState === 'loading') {
+  window.addEventListener('DOMContentLoaded', () => App.init());
+} else {
+  App.init();
+}
+</script>

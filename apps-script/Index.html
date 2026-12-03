@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Theo dõi thiết bị – Xưởng Bột Giặt</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <?!= include('Styles'); ?>
+</head>
+<body>
+  <!-- ============ LOGIN ============ -->
+  <div id="loginView" class="login-wrap">
+    <form id="loginForm" class="login-card" autocomplete="on">
+      <div class="login-logo">⚙️</div>
+      <h1>Theo dõi thiết bị sản xuất</h1>
+      <p class="muted">Xưởng Bột Giặt – chỉ dành cho tài khoản được cấp quyền</p>
+      <label>Email<input id="loginEmail" type="email" required placeholder="ten@congty.com" autocomplete="username"></label>
+      <label>Mật khẩu<input id="loginPassword" type="password" required placeholder="••••••••" autocomplete="current-password"></label>
+      <label class="check"><input id="loginRemember" type="checkbox" checked> Ghi nhớ đăng nhập trên máy này</label>
+      <button class="btn primary block" type="submit" id="loginBtn">Đăng nhập</button>
+      <div id="loginError" class="form-error"></div>
+      <div id="loginHint" class="muted small"></div>
+    </form>
+  </div>
+
+  <!-- ============ APP ============ -->
+  <div id="appView" class="hidden">
+    <header class="topbar">
+      <div class="brand"><span class="brand-icon">⚙️</span><div><b>Theo dõi thiết bị</b><small>Xưởng Bột Giặt</small></div></div>
+      <nav class="tabs" id="tabs">
+        <button data-tab="map" class="active">🏭 Sơ đồ nhà xưởng</button>
+        <button data-tab="alerts">🔔 Thông báo &amp; cảnh báo <span class="badge" id="alertBadge"></span></button>
+        <button data-tab="requests">📋 Phiếu đề nghị <span class="badge" id="reqBadge"></span></button>
+        <button data-tab="analysis">📊 Phân tích &amp; đánh giá</button>
+        <button data-tab="devices">🗂️ Danh sách thiết bị</button>
+      </nav>
+      <div class="top-right">
+        <div class="sync" id="syncInfo" title="Dữ liệu tự đồng bộ từ Google Sheets"><span class="dot"></span><span id="syncText">Đang tải…</span></div>
+        <button class="btn icon" id="refreshBtn" title="Đồng bộ ngay">⟳</button>
+        <div class="user-menu">
+          <button class="btn ghost" id="userBtn"><span id="userName"></span> ▾</button>
+          <div class="dropdown hidden" id="userDropdown">
+            <div class="dd-head"><b id="ddName"></b><small id="ddEmail"></small><small id="ddRole"></small></div>
+            <button id="usersMgrBtn" class="admin-only" style="width:100%">👥 Quản lý truy cập &amp; Phân quyền</button>
+            <button id="settingsBtn">⚙️ Cài đặt cảnh báo</button>
+            <button id="pwBtn">🔑 Đổi mật khẩu</button>
+            <a id="linkDevices" target="_blank">📄 Mở sheet thiết bị</a>
+            <a id="linkRequests" target="_blank">📄 Mở sheet đề nghị</a>
+            <button id="logoutBtn">🚪 Đăng xuất</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div id="errorBar" class="error-bar hidden"></div>
+
+    <main>
+      <!-- TAB: SƠ ĐỒ -->
+      <section id="tab-map" class="tab-panel active">
+        <div class="map-toolbar">
+          <div class="seg" id="floorSeg"></div>
+          <div class="legend" id="mapLegend"></div>
+          <div class="map-actions">
+            <input id="mapSearch" class="input sm" placeholder="🔍 Tìm mã / tên thiết bị">
+            <span class="admin-only">
+              <button class="btn sm" id="editLayoutBtn">✏️ Chỉnh sửa sơ đồ</button>
+              <label class="btn sm" title="Cập nhật danh sách thiết bị từ file Word sơ đồ">📄 Cập nhật từ file Word<input type="file" id="docxInput" accept=".docx" hidden></label>
+            </span>
+          </div>
+        </div>
+        <div id="editBar" class="edit-bar hidden">
+          <b>Chế độ chỉnh sửa:</b> kéo thả thiết bị để di chuyển · chọn thiết bị để đổi kích thước/hình dạng ·
+          <select id="addDeviceSel" class="input sm"></select><button class="btn sm" id="addDeviceBtn">+ Thêm lên sơ đồ</button>
+          <span id="selInfo"></span>
+          <span class="spacer"></span>
+          <button class="btn sm" id="exportLayoutBtn">⬇ Xuất JSON</button>
+          <label class="btn sm">⬆ Nhập JSON<input type="file" id="jsonInput" accept=".json" hidden></label>
+          <button class="btn sm" id="resetLayoutBtn">↺ Mặc định</button>
+          <button class="btn sm" id="cancelLayoutBtn">Huỷ</button>
+          <button class="btn sm primary" id="saveLayoutBtn">💾 Lưu sơ đồ</button>
+        </div>
+        <div class="map-grid">
+          <div class="map-box card">
+            <div class="map-title" id="mapTitle"></div>
+            <div id="mapCanvas" class="map-canvas"></div>
+          </div>
+          <aside class="map-side card">
+            <h3>Thiết bị trên tầng</h3>
+            <div id="floorStats" class="mini-stats"></div>
+            <div id="floorList" class="floor-list"></div>
+            <h3 class="mt">Chưa có trên sơ đồ</h3>
+            <div id="unplacedList" class="floor-list muted small"></div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- TAB: CẢNH BÁO -->
+      <section id="tab-alerts" class="tab-panel">
+        <div class="kpis" id="kpis"></div>
+        <div class="grid-3">
+          <div class="card"><h3>Tình trạng thiết bị</h3><div id="statusDonut"></div></div>
+          <div class="card span-2"><h3>Theo khu vực</h3><div id="areaBars"></div></div>
+        </div>
+        <div class="grid-2">
+          <div class="card"><h3>🔴 Thiết bị đang hư / sửa chữa</h3><div id="listBroken"></div></div>
+          <div class="card"><h3>🟣 Đang trong kỳ bảo dưỡng – tiến độ</h3><div id="listMaint"></div></div>
+          <div class="card"><h3>🟠 Quá hạn &amp; sắp đến hạn bảo dưỡng</h3><div id="listDue"></div></div>
+          <div class="card"><h3>📋 Phiếu đề nghị quá hạn / sắp đến hạn</h3><div id="listReqAlerts"></div></div>
+        </div>
+        <div class="card"><h3>📅 Lịch bảo dưỡng 60 ngày tới</h3><div id="maintCalendar"></div></div>
+      </section>
+
+      <!-- TAB: PHIẾU ĐỀ NGHỊ -->
+      <section id="tab-requests" class="tab-panel">
+        <div class="kpis" id="reqKpis"></div>
+
+        <!-- Bộ chọn chung: Đang xử lý vs Đã hoàn thành -->
+        <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <b>Chế độ xem:</b>
+            <div class="seg" id="reqModeSeg">
+              <button data-mode="open" class="active">⏳ Đang xử lý (Chưa hoàn thành) <span class="badge" id="modeOpenBadge"></span></button>
+              <button data-mode="done">✅ Đã hoàn thành (Đã mua / Đã sửa xong) <span class="badge" id="modeDoneBadge" style="background:var(--green)"></span></button>
+            </div>
+          </div>
+          <div class="muted small">Áp dụng cho cả Tờ trình đề xuất, Vật tư đề nghị và Hạng mục SC-BD bên dưới</div>
+        </div>
+
+        <!-- 1. Tờ trình đề xuất (Sheet "Theo dõi đề xuất") -->
+        <div class="card">
+          <h3>📋 1. Theo dõi tờ trình đề xuất sửa chữa &amp; mua mới (sheet “Theo dõi đề xuất”)</h3>
+          <div class="filters">
+            <div class="seg" id="reqTypeSeg">
+              <button data-v="all" class="active">Tất cả</button><button data-v="SC">Sửa chữa</button><button data-v="MH">Mua vật tư / Mua mới</button>
+            </div>
+            <select id="reqStatusSel" class="input sm">
+              <option value="all">Mọi hạn</option>
+              <option value="overdue">Quá hạn</option>
+              <option value="soon">Sắp đến hạn</option>
+              <option value="noupdate">Chưa ghi nguyên nhân</option>
+            </select>
+            <select id="reqWsSel" class="input sm"></select>
+            <input id="reqSearch" class="input sm grow" placeholder="🔍 Tìm mã phiếu, tên vật tư, mã TB, người tiếp nhận, nguyên nhân…">
+            <button class="btn sm" id="reqExportBtn">⬇ Xuất CSV</button>
+          </div>
+          <div class="table-wrap"><table class="tbl" id="reqTable"></table></div>
+          <p class="muted small" id="reqNote"></p>
+        </div>
+
+        <!-- 2. Đề nghị mua vật tư dự phòng / sửa chữa (Sheet "Theo dõi vật tư đề nghị") -->
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <h3 style="margin:0">📦 2. Theo dõi đề nghị mua vật tư dự phòng &amp; sửa chữa (sheet “Theo dõi vật tư đề nghị”)</h3>
+            <div class="filters" style="margin:0">
+              <select id="matWhSel" class="input sm">
+                <option value="all">Mọi tình trạng Kho</option>
+                <option value="pending">Chưa nhập về Kho</option>
+                <option value="in_wh">Đã nhập về Kho công ty</option>
+                <option value="in_ws">Đã nhận về Xưởng</option>
+                <option value="not_ws">Chưa nhận về Xưởng</option>
+              </select>
+              <input id="matSearch" class="input sm" style="min-width:220px" placeholder="🔍 Tìm tên vật tư, quy cách…">
+              <button class="btn sm" id="matExportBtn">⬇ Xuất CSV Vật tư</button>
+            </div>
+          </div>
+          <div class="table-wrap"><table class="tbl" id="matTable"></table></div>
+          <p class="muted small" id="matNote"></p>
+        </div>
+
+        <!-- 3. Theo dõi SC-BD thiết bị (Sheet "Theo dõi SC-BD") -->
+        <div class="card">
+          <h3>🛠️ 3. Theo dõi thiết bị sửa chữa – bảo dưỡng (sheet “Theo dõi SC-BD”)</h3>
+          <div class="table-wrap"><table class="tbl" id="repairTable"></table></div>
+        </div>
+      </section>
+
+      <!-- TAB: PHÂN TÍCH -->
+      <section id="tab-analysis" class="tab-panel">
+        <div class="grid-3">
+          <div class="card"><h3>Chỉ số sức khoẻ hệ thống</h3><div id="healthScore"></div></div>
+          <div class="card"><h3>Tải công việc bảo dưỡng 8 tuần tới</h3><div id="loadChart"></div></div>
+          <div class="card"><h3>Tuổi phiếu đề nghị đang mở</h3><div id="agingChart"></div></div>
+        </div>
+        <div class="card"><h3>⚠️ Vấn đề ảnh hưởng hiệu quả vận hành &amp; sản xuất</h3><div id="opsIssues"></div></div>
+        <div class="grid-2">
+          <div class="card"><h3>🔎 Số liệu cần kiểm tra lại</h3><div id="dataIssues"></div></div>
+          <div class="card"><h3>💡 Gợi ý biện pháp khắc phục</h3><div id="suggestions"></div></div>
+        </div>
+      </section>
+
+      <!-- TAB: DANH SÁCH -->
+      <section id="tab-devices" class="tab-panel">
+        <div class="card">
+          <h3>📂 File Lịch sử Sửa chữa – Bảo dưỡng riêng theo từng Loại Thiết Bị</h3>
+          <div id="catFilesBox"></div>
+        </div>
+        <div class="card">
+          <div class="filters">
+            <select id="devAreaSel" class="input sm"></select>
+            <select id="devStateSel" class="input sm"></select>
+            <input id="devSearch" class="input sm grow" placeholder="🔍 Tìm mã, tên, thông số, hạng mục…">
+            <button class="btn sm" id="devExportBtn">⬇ Xuất CSV</button>
+          </div>
+          <div class="table-wrap"><table class="tbl" id="devTable"></table></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- tooltip / modal / toast -->
+  <div id="tooltip" class="tooltip hidden"></div>
+  <div id="modal" class="modal hidden"><div class="modal-card"><button class="modal-x" id="modalX">✕</button><div id="modalBody"></div></div></div>
+  <div id="toasts" class="toasts"></div>
+  <div id="loading" class="loading hidden"><div class="spinner"></div></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <?!= include('JsCore'); ?>
+  <?!= include('JsLayout'); ?>
+  <?!= include('JsViews'); ?>
+</body>
+</html>

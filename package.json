@@ -1,0 +1,19 @@
+{
+  "name": "theo-doi-thiet-bi-bg",
+  "version": "2.0.0",
+  "description": "Web App theo dõi thiết bị sản xuất – Xưởng Bột Giặt",
+  "scripts": {
+    "build": "node scripts/build.js",
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "localtunnel": "^2.0.2"
+  }
+}

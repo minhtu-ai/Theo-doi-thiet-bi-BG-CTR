@@ -1,0 +1,622 @@
+<script>
+/* =====================================================================
+ *  JsLayout – sơ đồ mặt bằng nhà xưởng (SVG), chế độ chỉnh sửa,
+ *  cập nhật từ file Word (.docx)
+ *  Toạ độ mặc định được trích xuất từ file "SƠ_ĐỒ_XƯỞNG_BỘT_GIẶT.docx"
+ *  (đơn vị: point, gốc toạ độ = góc trang Word)
+ * ===================================================================== */
+const ZONE_STYLE = {
+  PK: { label: 'VẬN HÀNH – PHA KEM', fill: 'rgba(56,189,248,0.10)', stroke: 'rgba(56,189,248,0.55)' },
+  PL: { label: 'VẬN HÀNH – PHÂN LY', fill: 'rgba(250,204,21,0.08)', stroke: 'rgba(250,204,21,0.50)' },
+  DG: { label: 'ĐÓNG GÓI', fill: 'rgba(34,197,94,0.09)', stroke: 'rgba(34,197,94,0.50)' }
+};
+const DEFAULT_LAYOUT = {
+  version: 3,
+  source: 'SƠ_ĐỒ_XƯỞNG_BỘT_GIẶT.docx',
+  viewBox: [12, 86, 652, 420],
+  floors: [
+    {
+      id: 'TRET', name: 'Tầng trệt', aliases: ['tret', 'tang tret'],
+      zones: [{ z: 'PK', x: 72, y: 94.8, w: 85, h: 187.1 }, { z: 'PL', x: 72, y: 281.9, w: 283.4, h: 212.6 }, { z: 'DG', x: 355.4, y: 280.8, w: 297.6, h: 212.6 }],
+      towers: [{ x: 101, y: 380.8, w: 56.7, h: 56.7, label: 'Tháp sấy' }],
+      devices: [
+        { c: 'MN-K', s: 'mill', x: 78.3, y: 130.3, w: 24, h: 24 },
+        { c: 'B-CA-B', s: 'piston6', x: 124.9, y: 123.5, w: 24.9, h: 40.8 },
+        { c: 'B-CA-A', s: 'piston6', x: 124.9, y: 172.4, w: 24.9, h: 40.8 },
+        { c: 'B-KEM', s: 'pump', x: 78.2, y: 165.1, w: 24.9, h: 40.8 },
+        { c: 'B-TS', s: 'pump', x: 78.2, y: 216.1, w: 24.9, h: 40.8 },
+        { c: 'QH', s: 'fan', x: 222.7, y: 296.8, w: 28.5, h: 28.5 },
+        { c: 'LĐ', s: 'burner', x: 168.4, y: 293.4, w: 36, h: 36 },
+        { c: 'SANG-1', s: 'sieve', x: 216.6, y: 426.4, w: 67.9, h: 39.3 },
+        { c: 'BT-01', s: 'conveyor', x: 120.2, y: 438.4, w: 96.4, h: 13.9 },
+        { c: 'QHS', s: 'fan', x: 25.3, y: 452.2, w: 41.9, h: 41.8 },
+        { c: 'NK-01', s: 'compressor', x: 316.8, y: 415, w: 30.5, h: 68.8 },
+        { c: 'TĐ-50-01', s: 'packer', x: 361.2, y: 296.8, w: 27.5, h: 38.2 },
+        { c: 'TĐ-50-02', s: 'packer', x: 396.2, y: 296.8, w: 27.5, h: 38.2 },
+        { c: 'TĐ-150-01', s: 'packer', x: 431.3, y: 296.8, w: 27.5, h: 38.2 },
+        { c: 'TĐ-150-02', s: 'packer', x: 466.3, y: 296.8, w: 27.5, h: 38.2 },
+        { c: 'TĐ-800-01', s: 'packer', x: 499.6, y: 296.8, w: 42.5, h: 62.6 },
+        { c: 'TĐ-800-02', s: 'packer', x: 465, y: 414.9, w: 42.5, h: 62.6 },
+        { c: 'BTĐ-01', s: 'semipack', x: 515.8, y: 431.4, w: 58.8, h: 46.3 },
+        { c: 'BTĐ-02', s: 'semipack', x: 580.3, y: 431.4, w: 58.8, h: 46.3 }
+      ]
+    },
+    {
+      id: 'T1', name: 'Tầng 1', aliases: ['tang 1'],
+      zones: [{ z: 'PK', x: 72, y: 94.8, w: 85, h: 187.1 }, { z: 'PL', x: 72, y: 281.9, w: 283.4, h: 212.6 }, { z: 'DG', x: 355.4, y: 280.8, w: 297.6, h: 212.6 }],
+      towers: [{ x: 101, y: 380.8, w: 56.7, h: 56.7, label: 'Tháp sấy' }],
+      devices: [
+        { c: 'BK-01', s: 'mixer', x: 82, y: 142.1, w: 29.4, h: 29.4 },
+        { c: 'BK-02', s: 'mixer', x: 82, y: 185.2, w: 29.4, h: 29.4 },
+        { c: 'BK-TG', s: 'mixer', x: 77.7, y: 229.1, w: 41, h: 40 },
+        { c: 'HL1', s: 'drum', x: 208.1, y: 368, w: 32.6, h: 32.5 },
+        { c: 'HL2', s: 'drum', x: 279.6, y: 368, w: 32.6, h: 32.5 },
+        { c: 'HL4', s: 'drum', x: 208.1, y: 440.2, w: 32.6, h: 32.5 },
+        { c: 'HL3', s: 'drum', x: 279.6, y: 440.2, w: 32.6, h: 32.5 },
+        { c: 'BT-02', s: 'conveyor', x: 239.9, y: 377.8, w: 40.8, h: 13.9 },
+        { c: 'BT-03', s: 'conveyor', x: 239.9, y: 449.6, w: 40.8, h: 13.9 },
+        { c: 'BT-04', s: 'conveyor', x: 288.9, y: 398.5, w: 13.9, h: 43, dir: 'up' },
+        { c: 'BT-05', s: 'conveyor', x: 313, y: 377.4, w: 67.2, h: 13.9 },
+        { c: 'SANG-TP', s: 'sieve', x: 380.2, y: 364.6, w: 67.9, h: 39.3 }
+      ]
+    },
+    {
+      id: 'T2', name: 'Tầng 2', aliases: ['tang 2'],
+      zones: [{ z: 'PK', x: 73.2, y: 95.7, w: 85, h: 187.1 }, { z: 'PL', x: 73.2, y: 282.8, w: 283.4, h: 212.6 }],
+      towers: [{ x: 102.2, y: 381.7, w: 56.7, h: 56.7, label: 'Tháp sấy' }],
+      devices: [
+        { c: 'PL-01', s: 'hoist', x: 85.1, y: 105.7, w: 61.5, h: 35 },
+        { c: 'PL-02', s: 'hoist', x: 85.1, y: 142.6, w: 61.5, h: 35 },
+        { c: 'CTĐ-S', s: 'scale', x: 85.1, y: 184, w: 44.5, h: 65.7 },
+        { c: 'PL-03', s: 'hoist', x: 268.5, y: 287.6, w: 61.5, h: 35 },
+        { c: 'QHB', s: 'fan', x: 98.2, y: 294.2, w: 41.9, h: 41.8 },
+        { c: 'HL1', s: 'drum', x: 208.1, y: 370.9, w: 32.6, h: 32.5 },
+        { c: 'HL2', s: 'drum', x: 279.6, y: 370.9, w: 32.6, h: 32.5 },
+        { c: 'HL4', s: 'drum', x: 208.1, y: 443, w: 32.6, h: 32.5 },
+        { c: 'HL3', s: 'drum', x: 279.6, y: 443, w: 32.6, h: 32.5 },
+        { c: 'BT-06', s: 'conveyor', x: 239.9, y: 380.6, w: 40.8, h: 13.9 },
+        { c: 'BT-08', s: 'conveyor', x: 239.9, y: 452.4, w: 40.8, h: 13.9 },
+        { c: 'BT-07', s: 'conveyor', x: 288.9, y: 401.2, w: 13.9, h: 43, dir: 'down' },
+        { c: 'B-HĐ', s: 'pump', x: 245.5, y: 408.1, w: 34, h: 34 }
+      ]
+    }
+  ]
+};
+
+const MapView = {
+  floor: 'TRET', editing: false, backup: null, sel: null, hidden: new Set(), search: '',
+
+  layout() { return App.layout; },
+  curFloor() { return this.layout().floors.find(f => f.id === this.floor) || this.layout().floors[0]; },
+
+  render() {
+    const L = this.layout();
+    if (!L.floors.find(f => f.id === this.floor)) this.floor = L.floors[0].id;
+    const M = App.model;
+    // floor tabs
+    $('#floorSeg').innerHTML = L.floors.map(f => {
+      const bad = f.devices.map(d => M.findDev(d.c)).filter(d => d && (d.state === 'broken' || d.state === 'overdue')).length;
+      return `<button data-f="${f.id}" class="${f.id === this.floor ? 'active' : ''}">${esc(f.name)}${bad ? ` <span class="badge">${bad}</span>` : ''}</button>`;
+    }).join('');
+    $$('#floorSeg button').forEach(b => b.onclick = () => { this.floor = b.dataset.f; this.sel = null; this.render(); });
+    // legend
+    const counts = {};
+    const fl = this.curFloor();
+    const seen = new Set();
+    fl.devices.forEach(p => { const d = M.findDev(p.c); if (d && !seen.has(d.key)) { seen.add(d.key); counts[d.state] = (counts[d.state] || 0) + 1; } });
+    $('#mapLegend').innerHTML = Object.entries(STATES).map(([k, s]) =>
+      `<span data-k="${k}" class="${this.hidden.has(k) ? 'off' : ''}" title="Bấm để ẩn/hiện"><i style="background:${s.color}"></i>${s.label} (${counts[k] || 0})</span>`).join('');
+    $$('#mapLegend span').forEach(sp => sp.onclick = () => { const k = sp.dataset.k; this.hidden.has(k) ? this.hidden.delete(k) : this.hidden.add(k); this.render(); });
+    $('#mapTitle').innerHTML = `<span>SƠ ĐỒ XƯỞNG BỘT GIẶT – ${esc(fl.name.toUpperCase())}</span><span class="muted small">Rê chuột vào thiết bị để xem tình trạng · bấm để xem chi tiết</span>`;
+    this.drawSvg();
+    this.renderSide();
+    if (this.editing) this.renderEditBar();
+  },
+
+  drawSvg() {
+    const L = this.layout(), fl = this.curFloor(), M = App.model;
+    const [vx, vy, vw, vh] = L.viewBox;
+    let s = `<svg viewBox="${vx} ${vy} ${vw} ${vh}" xmlns="http://www.w3.org/2000/svg" class="${this.editing ? 'editing' : ''}">
+      <defs>
+        <pattern id="mesh" width="4" height="4" patternUnits="userSpaceOnUse"><path d="M0 0L4 4M4 0L0 4" stroke="#fff" stroke-width=".35" opacity=".45"/></pattern>
+        <radialGradient id="tower" cx=".5" cy=".4" r=".6"><stop offset="0" stop-color="#94a3b8"/><stop offset="1" stop-color="#334155"/></radialGradient>
+        <filter id="sh" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="1" stdDeviation="1" flood-opacity=".5"/></filter>
+      </defs>`;
+    for (const z of fl.zones) {
+      const st = ZONE_STYLE[z.z] || { label: z.label || '', fill: 'rgba(148,163,184,.08)', stroke: 'rgba(148,163,184,.5)' };
+      s += `<rect x="${z.x}" y="${z.y}" width="${z.w}" height="${z.h}" fill="${st.fill}" stroke="${st.stroke}" stroke-width="1" rx="2"/>`;
+      s += `<text class="zone-label" x="${z.x + 4}" y="${z.y + 10}">${esc(z.label || st.label)}</text>`;
+    }
+    for (const t of fl.towers || []) {
+      s += `<g><ellipse cx="${t.x + t.w / 2}" cy="${t.y + t.h / 2}" rx="${t.w / 2}" ry="${t.h / 2}" fill="url(#tower)" stroke="#cbd5e1" stroke-width=".8"/>
+        <ellipse cx="${t.x + t.w / 2}" cy="${t.y + t.h / 2}" rx="${t.w / 3}" ry="${t.h / 3}" fill="none" stroke="#e2e8f0" stroke-width=".4" stroke-dasharray="2 2"/>
+        <text x="${t.x + t.w / 2}" y="${t.y + t.h / 2}" font-size="7" font-weight="700" fill="#f1f5f9" text-anchor="middle" dominant-baseline="central">${esc(t.label || 'Tháp sấy')}</text></g>`;
+    }
+    const q = norm(this.search);
+    fl.devices.forEach((p, i) => {
+      const d = M.findDev(p.c);
+      const state = d ? d.state : null;
+      const color = d ? STATES[state].color : '#475569';
+      const dim = (state && this.hidden.has(state)) || (q && !(norm(p.c).includes(q) || (d && norm(d.name).includes(q))));
+      const hl = q && !dim;
+      const running = d && ['ok', 'due', 'overdue'].includes(state) && !d.standby;
+      const pulse = d && (state === 'broken' || state === 'overdue');
+      const cls = ['dev', dim ? 'dim' : '', hl ? 'hl' : '', pulse ? 'pulse' : '', this.sel === i ? 'sel' : ''].join(' ');
+      s += `<g class="${cls}" data-i="${i}" data-c="${esc(p.c)}" filter="url(#sh)">${this.shape(p, color, running)}`;
+      const fs = Math.max(4.2, Math.min(7, (Math.max(p.w, p.h) / Math.max(4, p.c.length)) * 1.45));
+      s += `<text x="${p.x + p.w / 2}" y="${p.y + p.h / 2}" style="font-size:${fs}px">${esc(p.c)}</text>`;
+      const warn = d ? d.openRequests.length + d.openRepairs.length : 0;
+      if (warn) s += `<circle class="warnDot" cx="${p.x + p.w - 1}" cy="${p.y + 1}" r="3.2"/><text x="${p.x + p.w - 1}" y="${p.y + 1.2}" style="font-size:4px">${warn}</text>`;
+      if (!d) s += `<text x="${p.x + p.w - 2}" y="${p.y + 3}" style="font-size:6px;fill:#facc15">?</text>`;
+      s += '</g>';
+    });
+    s += '</svg>';
+    $('#mapCanvas').innerHTML = s;
+    const svg = $('#mapCanvas svg');
+    $$('.dev', svg).forEach(g => {
+      g.addEventListener('mouseenter', e => this.showTip(e, g.dataset.c));
+      g.addEventListener('mousemove', e => moveTip(e));
+      g.addEventListener('mouseleave', hideTip);
+      g.addEventListener('click', e => {
+        if (this.editing) return;
+        if (e.pointerType === 'touch' && $('#tooltip').classList.contains('hidden')) { this.showTip(e, g.dataset.c); return; }
+        hideTip(); openDevice(g.dataset.c);
+      });
+      if (this.editing) g.addEventListener('pointerdown', e => this.startDrag(e, g, svg));
+    });
+  },
+
+  shape(p, color, running) {
+    const { x, y, w, h } = p, cx = x + w / 2, cy = y + h / 2;
+    const stroke = 'stroke="#ffffffaa" stroke-width=".7"';
+    const r = Math.min(w, h) / 2;
+    // Tự động suy luận kiểu hình dáng từ mã thiết bị nếu vẫn để 'rect' hoặc 'ellipse' cũ
+    let kind = p.s;
+    const cUp = p.c.toUpperCase();
+    if (/^B-CA/.test(cUp)) kind = 'piston6';
+    else if (kind === 'rect' || kind === 'ellipse') {
+      if (/^B-/.test(cUp)) kind = 'pump';
+      else if (/^MN-/.test(cUp)) kind = 'mill';
+      else if (/^LĐ/.test(cUp)) kind = 'burner';
+      else if (/^NK-/.test(cUp)) kind = 'compressor';
+      else if (/^TĐ-/.test(cUp)) kind = 'packer';
+      else if (/^BTĐ-/.test(cUp)) kind = 'semipack';
+      else if (/^BK-/.test(cUp)) kind = 'mixer';
+      else if (/^HL\d/.test(cUp)) kind = 'drum';
+      else if (/^CTĐ/.test(cUp)) kind = 'scale';
+    }
+    switch (kind) {
+      case 'piston6': {
+        // Bơm cao áp 6 pit-tông (B-CA-A, B-CA-B): Hộp trục khuỷu + Cụm 6 xi-lanh & 6 pit-tông chuyển động tịnh tiến lệch pha + Ống góp cao áp
+        const crankH = h * 0.34, headY = y + h * 0.72, headH = h * 0.24;
+        const cylTop = y + crankH + 2, cylH = headY - cylTop;
+        let pistons = '';
+        const classes = ['piston-a', 'piston-b', 'piston-c', 'piston-a', 'piston-b', 'piston-c'];
+        const padX = 2.2, availW = w - padX * 2, step = availW / 6;
+        for (let i = 0; i < 6; i++) {
+          const px = x + padX + step * i + step * 0.12;
+          const pw = Math.max(1.5, step * 0.76);
+          const pcx = px + pw / 2;
+          const pCls = running ? classes[i] : '';
+          pistons += `
+            <!-- Xi-lanh ${i + 1} -->
+            <rect x="${px}" y="${cylTop}" width="${pw}" height="${cylH}" rx=".5" fill="#0f172a88" stroke="#ffffff77" stroke-width=".45"/>
+            <!-- Thanh truyền & Pit-tông ${i + 1} -->
+            <g class="${pCls}">
+              <line x1="${pcx}" y1="${cylTop - 1}" x2="${pcx}" y2="${cylTop + cylH * 0.65}" stroke="#e2e8f0" stroke-width="1"/>
+              <rect x="${px + 0.3}" y="${cylTop + cylH * 0.45}" width="${Math.max(1, pw - 0.6)}" height="${cylH * 0.36}" rx=".4" fill="#fde047" stroke="#ca8a04" stroke-width=".35"/>
+            </g>
+            <!-- Van đầu bò -->
+            <circle cx="${pcx}" cy="${headY + headH * 0.45}" r="${Math.min(1.1, pw * 0.38)}" fill="#f8fafc"/>`;
+        }
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${color}" opacity=".22" ${stroke}/>
+          <!-- Hộp trục khuỷu & Động cơ phía trên -->
+          <rect class="body" x="${x + 1}" y="${y + 1}" width="${w - 2}" height="${crankH}" rx="2" fill="${color}" ${stroke}/>
+          <line x1="${x + 3}" y1="${y + 3.8}" x2="${x + w - 3}" y2="${y + 3.8}" stroke="#ffffff66" stroke-width=".7"/>
+          <line x1="${x + 3}" y1="${y + 6.8}" x2="${x + w - 3}" y2="${y + 6.8}" stroke="#ffffff66" stroke-width=".7"/>
+          <line x1="${x + 3}" y1="${y + crankH - 2}" x2="${x + w - 3}" y2="${y + crankH - 2}" stroke="#fde047" stroke-width="1" stroke-dasharray="2 1.5"/>
+          <!-- 6 Xi-lanh & Pit-tông -->
+          ${pistons}
+          <!-- Đầu bơm cao áp & Ống góp (Manifold) -->
+          <rect class="body" x="${x + 1}" y="${headY}" width="${w - 2}" height="${headH}" rx="1.8" fill="${color}" ${stroke}/>
+          <line x1="${x + 2.5}" y1="${headY + headH * 0.78}" x2="${x + w - 2.5}" y2="${headY + headH * 0.78}" stroke="#38bdf8" stroke-width="1.1"/>`;
+      }
+      case 'pump': {
+        // Mô phỏng Bơm công nghiệp: Động cơ có cánh tản nhiệt + Trục nối + Đầu bơm ly tâm có họng xả & cánh bơm quay
+        const mH = h * 0.44, pR = Math.min(w * 0.44, h * 0.27), pCy = y + h - pR - 1.5;
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${color}" opacity=".18" ${stroke}/>
+          <!-- Động cơ phía trên -->
+          <rect class="body" x="${x + w * 0.14}" y="${y + 1.5}" width="${w * 0.72}" height="${mH}" rx="2" fill="${color}" ${stroke}/>
+          <line x1="${x + w * 0.24}" y1="${y + 4}" x2="${x + w * 0.76}" y2="${y + 4}" stroke="#ffffff66" stroke-width=".7"/>
+          <line x1="${x + w * 0.24}" y1="${y + 7}" x2="${x + w * 0.76}" y2="${y + 7}" stroke="#ffffff66" stroke-width=".7"/>
+          <line x1="${x + w * 0.24}" y1="${y + 10}" x2="${x + w * 0.76}" y2="${y + 10}" stroke="#ffffff66" stroke-width=".7"/>
+          <!-- Trục khớp nối -->
+          <rect x="${cx - 2}" y="${y + 1.5 + mH}" width="4" height="${Math.max(2, pCy - pR - (y + 1.5 + mH))}" fill="#cbd5e1"/>
+          <!-- Họng xả đầu bơm -->
+          <rect class="body" x="${cx + pR * 0.3}" y="${pCy - pR - 2.5}" width="${pR * 0.65}" height="4" rx=".8" fill="${color}" ${stroke}/>
+          <!-- Buồng bơm xoắn ốc -->
+          <circle class="body" cx="${cx}" cy="${pCy}" r="${pR}" fill="${color}" ${stroke}/>
+          <!-- Cánh bơm quay -->
+          <g class="${running ? 'spin' : ''}">
+            <line x1="${cx - pR * 0.65}" y1="${pCy}" x2="${cx + pR * 0.65}" y2="${pCy}" stroke="#ffffffaa" stroke-width="1.1"/>
+            <line x1="${cx}" y1="${pCy - pR * 0.65}" x2="${cx}" y2="${pCy + pR * 0.65}" stroke="#ffffffaa" stroke-width="1.1"/>
+            <circle cx="${cx}" cy="${pCy}" r="${pR * 0.25}" fill="#fff"/>
+          </g>`;
+      }
+      case 'mixer': {
+        // Bồn khuấy: Thân bồn trụ đáy bo + Hộp giảm tốc trên đỉnh + Trục & 2 tầng cánh khuấy quay
+        return `<ellipse class="body" cx="${cx}" cy="${cy + 1}" rx="${w / 2}" ry="${h / 2 - 1}" fill="${color}" ${stroke}/>
+          <ellipse cx="${cx}" cy="${cy + 1}" rx="${w * 0.38}" ry="${h * 0.38}" fill="#00000028" stroke="#ffffff55" stroke-width=".5"/>
+          <!-- Hộp số motor trên đỉnh -->
+          <rect x="${cx - w * 0.16}" y="${y}" width="${w * 0.32}" height="${h * 0.18}" rx="1.2" fill="#e2e8f0" stroke="${color}" stroke-width=".6"/>
+          <!-- Cánh khuấy 3 cánh quay -->
+          <g class="${running ? 'spin' : ''}">
+            <line x1="${cx - r * 0.68}" y1="${cy + 1}" x2="${cx + r * 0.68}" y2="${cy + 1}" stroke="#ffffffcc" stroke-width="1.4"/>
+            <line x1="${cx}" y1="${cy + 1 - r * 0.68}" x2="${cx}" y2="${cy + 1 + r * 0.68}" stroke="#ffffffcc" stroke-width="1.4"/>
+            <ellipse cx="${cx - r * 0.55}" cy="${cy + 1}" rx="2.2" ry="1.1" fill="#fff"/>
+            <ellipse cx="${cx + r * 0.55}" cy="${cy + 1}" rx="2.2" ry="1.1" fill="#fff"/>
+            <circle cx="${cx}" cy="${cy + 1}" r="2" fill="#fff"/>
+          </g>`;
+      }
+      case 'drum': {
+        // Thùng quay (HL1..HL4): Tang trống có 2 vành đai lăn + cánh đảo bên trong quay tròn
+        return `<circle class="body" cx="${cx}" cy="${cy}" r="${r}" fill="${color}" ${stroke}/>
+          <circle cx="${cx}" cy="${cy}" r="${r * 0.78}" fill="none" stroke="#ffffffaa" stroke-width="1" stroke-dasharray="3 2"/>
+          <g class="${running ? 'spin' : ''}">
+            <path d="M${cx - r * 0.65} ${cy} A ${r * 0.65} ${r * 0.65} 0 0 1 ${cx} ${cy - r * 0.65}" fill="none" stroke="#ffffff99" stroke-width="1.3"/>
+            <path d="M${cx + r * 0.65} ${cy} A ${r * 0.65} ${r * 0.65} 0 0 1 ${cx} ${cy + r * 0.65}" fill="none" stroke="#ffffff99" stroke-width="1.3"/>
+            <line x1="${cx - r * 0.45}" y1="${cy - r * 0.45}" x2="${cx + r * 0.45}" y2="${cy + r * 0.45}" stroke="#ffffff66" stroke-width="1"/>
+          </g>
+          <!-- Gối đỡ 2 bên -->
+          <rect x="${x}" y="${cy - 3}" width="2.2" height="6" rx=".6" fill="#e2e8f0"/>
+          <rect x="${x + w - 2.2}" y="${cy - 3}" width="2.2" height="6" rx=".6" fill="#e2e8f0"/>`;
+      }
+      case 'mill': {
+        // Máy nghiền kem (MN-K): 2 bánh răng nghiền ăn khớp quay
+        return `<circle class="body" cx="${cx}" cy="${cy}" r="${r}" fill="${color}" ${stroke}/>
+          <g class="${running ? 'spin' : ''}">
+            <circle cx="${cx}" cy="${cy}" r="${r * 0.62}" fill="none" stroke="#ffffffcc" stroke-width="1.8" stroke-dasharray="2.2 1.8"/>
+            <circle cx="${cx}" cy="${cy}" r="${r * 0.25}" fill="#ffffffaa"/>
+          </g>`;
+      }
+      case 'burner': {
+        // Lò đốt (LĐ): Buồng đốt tròn + đầu đốt + ngọn lửa chuyển động ở tâm
+        return `<circle class="body" cx="${cx}" cy="${cy}" r="${r}" fill="${color}" ${stroke}/>
+          <circle cx="${cx}" cy="${cy}" r="${r * 0.72}" fill="#0f172a88" stroke="#ffffff66" stroke-width=".6"/>
+          <g class="${running ? 'flame' : ''}">
+            <path d="M${cx} ${cy - r * 0.55} C ${cx + r * 0.42} ${cy - r * 0.1}, ${cx + r * 0.35} ${cy + r * 0.45}, ${cx} ${cy + r * 0.5} C ${cx - r * 0.35} ${cy + r * 0.45}, ${cx - r * 0.42} ${cy - r * 0.1}, ${cx} ${cy - r * 0.55}Z" fill="#fb923c" opacity=".9"/>
+            <path d="M${cx} ${cy - r * 0.28} C ${cx + r * 0.22} ${cy}, ${cx + r * 0.18} ${cy + r * 0.35}, ${cx} ${cy + r * 0.38} C ${cx - r * 0.18} ${cy + r * 0.35}, ${cx - r * 0.22} ${cy}, ${cx} ${cy - r * 0.28}Z" fill="#fde047"/>
+          </g>`;
+      }
+      case 'compressor': {
+        // Máy nén khí (NK-01): Bình tích áp trụ đứng + Cụm đầu nén + Đồng hồ áp suất + Quạt làm mát
+        const fR = w * 0.28, fCy = y + h * 0.24;
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="4" fill="${color}" ${stroke}/>
+          <!-- Bình chứa khí bên dưới -->
+          <rect x="${x + 2.5}" y="${y + h * 0.46}" width="${w - 5}" height="${h * 0.48}" rx="${(w - 5) / 2}" fill="#00000025" stroke="#ffffff88" stroke-width=".7"/>
+          <!-- Quạt làm mát đầu nén -->
+          <circle cx="${cx}" cy="${fCy}" r="${fR}" fill="#0f172a66" stroke="#ffffffaa" stroke-width=".6"/>
+          <g class="${running ? 'spin' : ''}">
+            <line x1="${cx - fR * 0.8}" y1="${fCy}" x2="${cx + fR * 0.8}" y2="${fCy}" stroke="#ffffffcc" stroke-width="1.1"/>
+            <line x1="${cx}" y1="${fCy - fR * 0.8}" x2="${cx}" y2="${fCy + fR * 0.8}" stroke="#ffffffcc" stroke-width="1.1"/>
+          </g>
+          <!-- Đồng hồ áp suất -->
+          <circle cx="${x + w - 5.5}" cy="${y + 5.5}" r="2.8" fill="#f8fafc" stroke="#334155" stroke-width=".5"/>
+          <line x1="${x + w - 5.5}" y1="${y + 5.5}" x2="${x + w - 4}" y2="${y + 4}" stroke="#ef4444" stroke-width=".7"/>`;
+      }
+      case 'packer': {
+        // Máy đóng gói tự động (TĐ-50/150/800): Phễu cấp liệu hình thang trên đỉnh + Ống định hình + Ngàm hàn + Túi sản phẩm
+        const hopH = h * 0.28;
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="2.5" fill="${color}" ${stroke}/>
+          <!-- Phễu liệu hình thang trên đỉnh -->
+          <polygon points="${x + 3},${y + 2} ${x + w - 3},${y + 2} ${cx + w * 0.2},${y + hopH} ${cx - w * 0.2},${y + hopH}" fill="#ffffff44" stroke="#ffffffaa" stroke-width=".6"/>
+          <!-- Ống dẫn tạo túi -->
+          <rect x="${cx - w * 0.16}" y="${y + hopH}" width="${w * 0.32}" height="${h * 0.32}" fill="#0f172a55" stroke="#ffffff88" stroke-width=".5"/>
+          <!-- Ngàm ép nhiệt ngang -->
+          <line x1="${x + 4}" y1="${y + h * 0.62}" x2="${x + w - 4}" y2="${y + h * 0.62}" stroke="#fde047" stroke-width="1.2"/>
+          <!-- Túi bột giặt bên dưới chuyển động -->
+          <rect class="${running ? 'bagdrop' : ''}" x="${cx - w * 0.18}" y="${y + h * 0.68}" width="${w * 0.36}" height="${h * 0.22}" rx="1" fill="#ffffffbb" stroke="${color}" stroke-width=".5"/>
+          <circle cx="${x + w - 3.5}" cy="${y + h - 3.5}" r="1.4" fill="${running ? '#4ade80' : '#94a3b8'}"/>`;
+      }
+      case 'semipack': {
+        // Máy đóng gói bán tự động 3-9kg (BTĐ-01/02): 2 Phễu cân + Bàn đỡ bao + Băng tải ra bao
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${color}" ${stroke}/>
+          <!-- Phễu cân đôi -->
+          <polygon points="${x + 5},${y + 3} ${cx - 2},${y + 3} ${cx - 5},${y + h * 0.42} ${x + 8},${y + h * 0.42}" fill="#ffffff40" stroke="#ffffffaa" stroke-width=".6"/>
+          <polygon points="${cx + 2},${y + 3} ${x + w - 5},${y + 3} ${x + w - 8},${y + h * 0.42} ${cx + 5},${y + h * 0.42}" fill="#ffffff40" stroke="#ffffffaa" stroke-width=".6"/>
+          <!-- Băng tải đỡ bao phía dưới -->
+          <rect x="${x + 4}" y="${y + h - 8}" width="${w - 8}" height="5" rx="2.5" fill="#0f172a66" stroke="#ffffff99" stroke-width=".6"/>
+          <line class="${running ? 'belt' : ''}" x1="${x + 6}" y1="${y + h - 5.5}" x2="${x + w - 6}" y2="${y + h - 5.5}" stroke="#ffffffaa" stroke-width="1" stroke-dasharray="3 4"/>`;
+      }
+      case 'scale': {
+        // Cân cấp liệu tự động (CTĐ-S): Phễu cân + mặt đồng hồ điện tử
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${color}" ${stroke}/>
+          <polygon points="${x + 4},${y + 4} ${x + w - 4},${y + 4} ${cx + 6},${y + h * 0.55} ${cx - 6},${y + h * 0.55}" fill="#ffffff38" stroke="#ffffffaa" stroke-width=".7"/>
+          <rect x="${x + 6}" y="${y + h * 0.62}" width="${w - 12}" height="${h * 0.22}" rx="1.5" fill="#0f172a99" stroke="#38bdf8" stroke-width=".7"/>
+          <line x1="${x + 9}" y1="${y + h * 0.73}" x2="${x + w - 9}" y2="${y + h * 0.73}" stroke="#4ade80" stroke-width="1.2" stroke-dasharray="2 2"/>`;
+      }
+      case 'ellipse': {
+        return `<ellipse class="body" cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" fill="${color}" ${stroke}/>
+          <g class="${running ? 'spin' : ''}"><line x1="${cx - r * .6}" y1="${cy}" x2="${cx + r * .6}" y2="${cy}" stroke="#ffffff55" stroke-width="1.2"/><line x1="${cx}" y1="${cy - r * .6}" x2="${cx}" y2="${cy + r * .6}" stroke="#ffffff55" stroke-width="1.2"/></g>`;
+      }
+      case 'fan': {
+        let blades = '';
+        for (let k = 0; k < 4; k++) blades += `<path d="M${cx} ${cy} Q ${cx + r * .25} ${cy - r * .55} ${cx} ${cy - r * .85} Q ${cx - r * .3} ${cy - r * .5} ${cx} ${cy}Z" fill="#ffffff77" transform="rotate(${k * 90} ${cx} ${cy})"/>`;
+        return `<circle class="body" cx="${cx}" cy="${cy}" r="${r}" fill="${color}" ${stroke}/><rect x="${cx}" y="${y + h - 4.5}" width="${r}" height="4.5" rx="1" fill="${color}" stroke="#ffffffaa" stroke-width=".5"/>
+          <g class="${running ? 'spin' : ''}">${blades}<circle cx="${cx}" cy="${cy}" r="${r * 0.18}" fill="#fff"/></g>`;
+      }
+      case 'conveyor': {
+        const isVert = h > w || p.dir === 'up' || p.dir === 'down';
+        if (isVert) {
+          const dir = p.dir || (/^BT-04$/i.test(p.c) ? 'up' : 'down');
+          const bL = running ? (dir === 'up' ? 'belt-rev' : 'belt') : '';
+          const bR = running ? (dir === 'up' ? 'belt' : 'belt-rev') : '';
+          const ay1 = dir === 'up' ? cy + 5 : cy - 5;
+          const ay2 = dir === 'up' ? cy - 5 : cy + 5;
+          const ah = dir === 'up'
+            ? `<polygon points="${cx},${ay2 - 2.5} ${cx - 2.6},${ay2 + 2} ${cx + 2.6},${ay2 + 2}" fill="#fde047"/>`
+            : `<polygon points="${cx},${ay2 + 2.5} ${cx - 2.6},${ay2 - 2} ${cx + 2.6},${ay2 - 2}" fill="#fde047"/>`;
+          return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="${w / 2}" fill="${color}" ${stroke}/>
+            <line class="${bL}" x1="${x + 2}" y1="${y + w / 2}" x2="${x + 2}" y2="${y + h - w / 2}" stroke="#ffffffaa" stroke-width="1.1" stroke-dasharray="3 5"/>
+            <line class="${bR}" x1="${x + w - 2}" y1="${y + w / 2}" x2="${x + w - 2}" y2="${y + h - w / 2}" stroke="#ffffffaa" stroke-width="1.1" stroke-dasharray="3 5"/>
+            <circle class="${running ? 'spin' : ''}" cx="${cx}" cy="${y + w / 2}" r="${w / 2 - 1.5}" fill="none" stroke="#ffffffcc" stroke-width=".8" stroke-dasharray="2 1.5"/>
+            <circle class="${running ? 'spin' : ''}" cx="${cx}" cy="${y + h - w / 2}" r="${w / 2 - 1.5}" fill="none" stroke="#ffffffcc" stroke-width=".8" stroke-dasharray="2 1.5"/>
+            <!-- Mũi tên chiều chạy băng tải -->
+            <line x1="${cx}" y1="${ay1}" x2="${cx}" y2="${ay2}" stroke="#fde047" stroke-width="1.3"/>
+            ${ah}`;
+        }
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="${color}" ${stroke}/>
+          <line class="${running ? 'belt' : ''}" x1="${x + h / 2}" y1="${y + 2}" x2="${x + w - h / 2}" y2="${y + 2}" stroke="#ffffffaa" stroke-width="1.1" stroke-dasharray="3 5"/>
+          <line class="${running ? 'belt' : ''}" x1="${x + h / 2}" y1="${y + h - 2}" x2="${x + w - h / 2}" y2="${y + h - 2}" stroke="#ffffffaa" stroke-width="1.1" stroke-dasharray="3 5"/>
+          <circle class="${running ? 'spin' : ''}" cx="${x + h / 2}" cy="${cy}" r="${h / 2 - 1.5}" fill="none" stroke="#ffffffcc" stroke-width=".8" stroke-dasharray="2 1.5"/>
+          <circle class="${running ? 'spin' : ''}" cx="${x + w - h / 2}" cy="${cy}" r="${h / 2 - 1.5}" fill="none" stroke="#ffffffcc" stroke-width=".8" stroke-dasharray="2 1.5"/>`;
+      }
+      case 'hoist':
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="2.5" fill="${color}" ${stroke}/>
+          <!-- Dầm cầu trục chữ I -->
+          <line x1="${x + 2}" y1="${y + 4.5}" x2="${x + w - 2}" y2="${y + 4.5}" stroke="#fde047" stroke-width="1.8"/>
+          <!-- Con chạy & dây cáp + móc cẩu -->
+          <rect x="${x + w * .72}" y="${y + 2.5}" width="6" height="4" rx="1" fill="#e2e8f0"/>
+          <path d="M${x + w * .78} ${y + 6.5} v${h * .52} a2.2 2.2 0 1 1 -3.2 1.2" fill="none" stroke="#ffffffdd" stroke-width="1"/>`;
+      case 'sieve':
+        return `<g class="${running ? 'shake' : ''}"><rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="3" fill="${color}" ${stroke}/>
+          <rect x="${x + 3}" y="${y + 3}" width="${w - 6}" height="${h - 6}" fill="url(#mesh)" stroke="#ffffff66" stroke-width=".5" rx="2"/>
+          <!-- Lò xo rung 4 góc -->
+          <circle cx="${x + 2.2}" cy="${y + 2.2}" r="1.3" fill="#fde047"/><circle cx="${x + w - 2.2}" cy="${y + 2.2}" r="1.3" fill="#fde047"/>
+          <circle cx="${x + 2.2}" cy="${y + h - 2.2}" r="1.3" fill="#fde047"/><circle cx="${x + w - 2.2}" cy="${y + h - 2.2}" r="1.3" fill="#fde047"/></g>`;
+      default:
+        return `<rect class="body" x="${x}" y="${y}" width="${w}" height="${h}" rx="2.5" fill="${color}" ${stroke}/>
+          <rect x="${x + 2}" y="${y + 2}" width="${Math.min(8, w / 3)}" height="${Math.min(5, h / 5)}" rx="1" fill="#ffffff44"/>
+          <circle cx="${x + w - 3.5}" cy="${y + h - 3.5}" r="1.4" fill="${running ? '#4ade80' : '#94a3b8'}"/>`;
+    }
+  },
+
+  showTip(e, code) {
+    const d = App.model.findDev(code);
+    let h;
+    if (!d) h = `<div class="tt-h">${esc(code)}</div><div class="muted">Mã này chưa có trong sheet “DS TB”.</div>`;
+    else {
+      h = `<div class="tt-h">${esc(d.name)}</div><div style="margin-bottom:6px">${esc(d.code)} &nbsp; ${pill(d.state)}</div>
+        <div class="tt-row"><span>Trạng thái (sheet)</span><span>${esc(d.effStatus || '—')}</span></div>
+        <div class="tt-row"><span>Khu vực</span><span>${esc(d.area)} ${d.floor ? '· ' + esc(d.floor) : ''}</span></div>
+        ${d.spec ? `<div class="tt-row"><span>Thông số</span><span>${esc(d.spec)}</span></div>` : ''}
+        <div class="tt-row"><span>Chu kỳ BD</span><span>${esc(d.interval || 'chưa có')}</span></div>
+        <div class="tt-row"><span>BD gần nhất</span><span>${d.lastMaintD ? fmtDate(d.lastMaintD) : '<i class="muted">chưa có</i>'}</span></div>
+        <div class="tt-row"><span>BD kế tiếp</span><span>${d.nextMaintD ? fmtDate(d.nextMaintD) + ' (' + daysText(d.daysLeft) + ')' : '<i class="muted">chưa xác định</i>'}</span></div>
+        ${d.openRepairs.map(r => `<div class="tt-row"><span>Đang SC-BD</span><span>${esc((r.task || '').trim().slice(0, 40))} – hạn ${esc(r.due || '?')}</span></div>`).join('')}
+        ${d.requests.map(q => `<div class="tt-row"><span>Phiếu ${esc(q.id || q.item)}</span><span><b>${esc(q.statusLabel)}</b>${q.reasonText ? ' · ' + esc(q.reasonText) : ''}</span></div>`).join('')}
+        <div class="muted small" style="margin-top:6px">Bấm để xem chi tiết &amp; lịch sử</div>`;
+    }
+    const tt = $('#tooltip'); tt.innerHTML = h; tt.classList.remove('hidden'); moveTip(e);
+  },
+
+  renderSide() {
+    const M = App.model, fl = this.curFloor();
+    const seen = new Set(), devs = [];
+    fl.devices.forEach(p => { const d = M.findDev(p.c); if (d && !seen.has(d.key)) { seen.add(d.key); devs.push(d); } });
+    devs.sort((a, b) => STATES[a.state].order - STATES[b.state].order || a.code.localeCompare(b.code));
+    const cnt = {}; devs.forEach(d => cnt[d.state] = (cnt[d.state] || 0) + 1);
+    $('#floorStats').innerHTML = `<span>${devs.length} thiết bị</span>` + Object.entries(cnt).map(([k, v]) => `<span style="color:${STATES[k].color}">● ${v} ${STATES[k].label.toLowerCase()}</span>`).join('');
+    $('#floorList').innerHTML = devs.map(d => `<div class="it" data-c="${esc(d.code)}"><i style="background:${STATES[d.state].color}"></i><span class="c">${esc(d.code)}</span><span class="n">${esc(d.name)}</span></div>`).join('') || '<div class="empty">Chưa có thiết bị</div>';
+    const allOnMap = new Set();
+    this.layout().floors.forEach(f => f.devices.forEach(p => allOnMap.add(codeKey(p.c))));
+    const un = M.devices.filter(d => !allOnMap.has(d.key));
+    $('#unplacedList').innerHTML = un.map(d => `<div class="it" data-c="${esc(d.code)}"><i style="background:${STATES[d.state].color}"></i><span class="c">${esc(d.code || '(không mã)')}</span><span class="n">${esc(d.name)}</span></div>`).join('') || '<div class="empty">Tất cả đã có trên sơ đồ</div>';
+    $$('.map-side .it').forEach(it => {
+      it.onclick = () => openDevice(it.dataset.c, it.dataset.c ? null : undefined);
+      it.onmouseenter = () => { const g = $(`.dev[data-c="${CSS.escape(it.dataset.c)}"]`); if (g) g.classList.add('hl'); };
+      it.onmouseleave = () => $$('.dev.hl').forEach(g => !norm(this.search) && g.classList.remove('hl'));
+    });
+  },
+
+  /* ---------------- chỉnh sửa ---------------- */
+  startEdit() {
+    this.editing = true; this.backup = JSON.stringify(App.layout); this.sel = null;
+    $('#editBar').classList.remove('hidden'); $('#editLayoutBtn').classList.add('hidden');
+    this.render();
+  },
+  stopEdit(save) {
+    if (!save && this.backup) App.layout = JSON.parse(this.backup);
+    this.editing = false; this.sel = null; this.backup = null;
+    $('#editBar').classList.add('hidden'); $('#editLayoutBtn').classList.remove('hidden');
+    App.rebuild();
+  },
+  renderEditBar() {
+    const fl = this.curFloor();
+    const here = new Set(fl.devices.map(p => codeKey(p.c)));
+    const opts = App.model.devices.filter(d => d.code && !here.has(d.key)).sort((a, b) => a.code.localeCompare(b.code));
+    $('#addDeviceSel').innerHTML = `<option value="">— chọn thiết bị —</option>` + opts.map(d => `<option value="${esc(d.code)}">${esc(d.code)} – ${esc(d.name)}${d.onMap ? '' : ' (chưa có trên sơ đồ)'}</option>`).join('');
+    const p = this.sel != null ? fl.devices[this.sel] : null;
+    const shapeMap = {
+      piston6: 'Bơm cao áp 6 pit-tông',
+      pump: 'Bơm ly tâm',
+      mixer: 'Bồn khuấy',
+      drum: 'Thùng quay (HL)',
+      mill: 'Máy nghiền kem',
+      burner: 'Lò đốt',
+      compressor: 'Máy nén khí',
+      packer: 'Máy đóng gói tự động',
+      semipack: 'Máy đóng gói bán TĐ',
+      scale: 'Cân tự động',
+      fan: 'Quạt hút / thổi',
+      conveyor: 'Băng tải',
+      hoist: 'Palang điện',
+      sieve: 'Sàng rung',
+      ellipse: 'Bồn tròn',
+      rect: 'Máy (chữ nhật)'
+    };
+    $('#selInfo').innerHTML = p ? `<b>${esc(p.c)}</b>
+      R <input class="input sm" style="width:58px" type="number" step="1" id="selW" value="${Math.round(p.w)}">
+      C <input class="input sm" style="width:58px" type="number" step="1" id="selH" value="${Math.round(p.h)}">
+      <select class="input sm" id="selS">${Object.entries(shapeMap).map(([s, lbl]) => `<option ${s === p.s ? 'selected' : ''} value="${s}">${lbl}</option>`).join('')}</select>
+      <button class="btn sm danger" id="selDel">Xoá khỏi sơ đồ</button>` : '<span class="muted">Chưa chọn thiết bị</span>';
+    if (p) {
+      $('#selW').onchange = e => { p.w = +e.target.value || p.w; this.render(); };
+      $('#selH').onchange = e => { p.h = +e.target.value || p.h; this.render(); };
+      $('#selS').onchange = e => { p.s = e.target.value; this.render(); };
+      $('#selDel').onclick = () => { fl.devices.splice(this.sel, 1); this.sel = null; this.render(); };
+    }
+  },
+  startDrag(e, g, svg) {
+    e.preventDefault();
+    const i = +g.dataset.i, p = this.curFloor().devices[i];
+    this.sel = i;
+    const pt = svg.createSVGPoint();
+    const toSvg = ev => { pt.x = ev.clientX; pt.y = ev.clientY; return pt.matrixTransform(svg.getScreenCTM().inverse()); };
+    const s0 = toSvg(e), x0 = p.x, y0 = p.y;
+    const move = ev => {
+      const s1 = toSvg(ev);
+      p.x = Math.round((x0 + s1.x - s0.x) * 2) / 2; p.y = Math.round((y0 + s1.y - s0.y) * 2) / 2;
+      g.setAttribute('transform', `translate(${p.x - x0} ${p.y - y0})`);
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); this.render(); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+  },
+  addDevice() {
+    const code = $('#addDeviceSel').value; if (!code) return;
+    const d = App.model.findDev(code);
+    const n = norm(d && d.name || '');
+    const s = /bang tai/.test(n) ? 'conveyor' : /quat/.test(n) ? 'fan' : /palang/.test(n) ? 'hoist' : /sang/.test(n) ? 'sieve' : /bon|khuay|thung quay|lo/.test(n) ? 'ellipse' : 'rect';
+    const [vx, vy, vw, vh] = this.layout().viewBox;
+    const size = s === 'conveyor' ? [42, 14] : s === 'hoist' ? [60, 34] : s === 'rect' ? [30, 38] : [32, 32];
+    this.curFloor().devices.push({ c: code, s, x: vx + vw / 2 - size[0] / 2, y: vy + vh / 2 - size[1] / 2, w: size[0], h: size[1] });
+    this.sel = this.curFloor().devices.length - 1;
+    this.render();
+    toast(`Đã thêm <b>${esc(code)}</b> vào giữa sơ đồ – kéo thả đến vị trí đúng.`);
+  },
+  async save() {
+    try {
+      loading(true);
+      App.layout.updatedAt = new Date().toISOString();
+      await api('apiSaveLayout', App.token, JSON.stringify(App.layout));
+      this.backup = null;
+      toast('✅ Đã lưu sơ đồ cho tất cả người dùng', '#16a34a');
+      this.stopEdit(true);
+    } catch (e) { handleErr(e); } finally { loading(false); }
+  },
+
+  /* ---------------- cập nhật từ file Word ---------------- */
+  async importDocx(file) {
+    if (typeof JSZip === 'undefined') { toast('Không tải được thư viện đọc file Word (JSZip).', '#dc2626'); return; }
+    try {
+      loading(true);
+      const zip = await JSZip.loadAsync(file);
+      const xml = await zip.file('word/document.xml').async('string');
+      const doc = new DOMParser().parseFromString(xml, 'application/xml');
+      const body = doc.getElementsByTagName('w:body')[0];
+      const known = App.model.byKey;
+      const codeRx = /^[A-ZĐ]{1,6}(?:[-–][A-Z0-9Đ]+)+$|^[A-ZĐ]{2,4}\d?$/;
+      const floors = []; let cur = null;
+      const directText = p => [...p.getElementsByTagName('w:t')].filter(t => !closest(t, 'w:txbxContent')).map(t => t.textContent).join('');
+      for (const p of [...body.children].filter(n => n.nodeName === 'w:p')) {
+        const ht = directText(p);
+        if (/s[ơo] ?đ[ồo]/i.test(ht) || /tầng|trệt/i.test(ht) && ht.length < 80) {
+          if (ht.trim()) { cur = { title: ht.trim(), items: [] }; floors.push(cur); }
+        }
+        if (!cur) { cur = { title: 'Sơ đồ', items: [] }; floors.push(cur); }
+        for (const a of [...p.getElementsByTagName('wp:anchor')]) {
+          // Mỗi textbox trong anchor = 1 thiết bị tiềm năng
+          for (const tb of [...a.getElementsByTagName('w:txbxContent')]) {
+            const text = [...tb.getElementsByTagName('w:t')].map(t => t.textContent).join('').trim();
+            if (!text) continue;
+            if (!(known.has(codeKey(text)) || codeRx.test(text))) continue;
+            const shapeEl = closest(tb, 'wps:wsp');
+            const geom = shapeEl && shapeEl.getElementsByTagName('a:prstGeom')[0];
+            const prst = geom ? geom.getAttribute('prst') : 'rect';
+            const ext = a.getElementsByTagName('wp:extent')[0];
+            const pos = posOf(a);
+            cur.items.push({ c: text, prst, w: ext ? +ext.getAttribute('cx') / 12700 : 30, h: ext ? +ext.getAttribute('cy') / 12700 : 30, pos });
+          }
+        }
+      }
+      this.applyDocx(floors.filter(f => f.items.length), file.name);
+    } catch (e) { console.error(e); toast('Lỗi đọc file Word: ' + esc(e.message), '#dc2626'); }
+    finally { loading(false); $('#docxInput').value = ''; }
+
+    function closest(el, name) { while (el && el.nodeName !== name) el = el.parentNode; return el; }
+    function posOf(a) {
+      const ph = a.getElementsByTagName('wp:positionH')[0], pv = a.getElementsByTagName('wp:positionV')[0];
+      const get = n => { const o = n && n.getElementsByTagName('wp:posOffset')[0]; return o ? +o.textContent / 12700 : null; };
+      const rh = ph && ph.getAttribute('relativeFrom'), rv = pv && pv.getAttribute('relativeFrom');
+      const x = get(ph), y = get(pv);
+      if (x == null || y == null) return null;
+      if (!/page|margin/.test(rh) || !/page|margin/.test(rv)) return null; // vị trí tương đối theo đoạn văn → cần bố trí lại
+      return { x: x + (rh === 'margin' ? 72 : 0), y: y + (rv === 'margin' ? 72 : 0) };
+    }
+  },
+  applyDocx(docFloors, fileName) {
+    if (!docFloors.length) { toast('Không tìm thấy mã thiết bị nào trong file Word.', '#f97316'); return; }
+    const L = JSON.parse(JSON.stringify(App.layout));
+    const report = [];
+    const [vx, vy] = L.viewBox;
+    for (const df of docFloors) {
+      const nt = norm(df.title);
+      let fl = L.floors.find(f => f.aliases.some(a => new RegExp('\\b' + a + '\\b').test(nt)));
+      if (!fl) {
+        const m = nt.match(/tang\s*(\d+|tret)/);
+        fl = { id: 'F' + Date.now() + L.floors.length, name: m ? (m[1] === 'tret' ? 'Tầng trệt' : 'Tầng ' + m[1]) : df.title, aliases: [m ? m[0] : nt], zones: [], towers: [], devices: [] };
+        L.floors.push(fl);
+      }
+      const docCodes = new Map();
+      df.items.forEach(it => { if (!docCodes.has(codeKey(it.c))) docCodes.set(codeKey(it.c), it); });
+      const added = [], removed = [];
+      let k = 0;
+      for (const [key, it] of docCodes) {
+        if (fl.devices.some(p => codeKey(p.c) === key)) continue;
+        const s = it.prst === 'ellipse' ? 'ellipse' : /flowChartMagneticTape/.test(it.prst) ? 'fan' : /^BT-/.test(it.c) ? 'conveyor' : /^PL-/.test(it.c) ? 'hoist' : /^SANG/.test(it.c) ? 'sieve' : 'rect';
+        const w = Math.max(14, Math.min(100, it.w)), h = Math.max(12, Math.min(100, it.h));
+        const pos = it.pos || { x: vx + 175 + (k % 8) * 55, y: vy + 12 + Math.floor(k / 8) * 50 };
+        if (!it.pos) k++;
+        fl.devices.push({ c: it.c, s, x: pos.x, y: pos.y, w, h, pending: !it.pos });
+        added.push(it.c);
+      }
+      fl.devices = fl.devices.filter(p => { const keep = docCodes.has(codeKey(p.c)); if (!keep) removed.push(p.c); return keep; });
+      report.push({ floor: fl.name, added, removed, total: docCodes.size });
+    }
+    L.source = fileName;
+    const html = `<h2>Cập nhật sơ đồ từ file Word</h2><p class="muted">File: <b>${esc(fileName)}</b></p>
+      <table class="tbl"><tr><th>Tầng</th><th>Số TB trong file</th><th>Thêm mới</th><th>Gỡ bỏ (không còn trong file)</th></tr>
+      ${report.map(r => `<tr><td>${esc(r.floor)}</td><td>${r.total}</td><td>${r.added.map(esc).join(', ') || '—'}</td><td>${r.removed.map(esc).join(', ') || '—'}</td></tr>`).join('')}</table>
+      <p class="muted small">Thiết bị mới được đặt tạm ở phía trên sơ đồ – hãy kéo thả về đúng vị trí rồi bấm <b>Lưu sơ đồ</b>.</p>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="dxCancel">Huỷ</button><button class="btn primary" id="dxApply">Áp dụng &amp; chỉnh sửa</button></div>`;
+    openModal(html);
+    $('#dxCancel').onclick = closeModal;
+    $('#dxApply').onclick = () => {
+      closeModal();
+      if (!this.editing) this.startEdit();
+      App.layout = L; this.render();
+      toast('Đã áp dụng thay đổi từ file Word – nhớ bấm “Lưu sơ đồ”.', '#16a34a');
+    };
+  }
+};
+
+function moveTip(e) {
+  const tt = $('#tooltip'); if (tt.classList.contains('hidden')) return;
+  const pad = 14, r = tt.getBoundingClientRect();
+  let x = e.clientX + pad, y = e.clientY + pad;
+  if (x + r.width > innerWidth - 8) x = e.clientX - r.width - pad;
+  if (y + r.height > innerHeight - 8) y = Math.max(8, e.clientY - r.height - pad);
+  tt.style.left = x + 'px'; tt.style.top = y + 'px';
+}
+function hideTip() { $('#tooltip').classList.add('hidden'); }
+</script>

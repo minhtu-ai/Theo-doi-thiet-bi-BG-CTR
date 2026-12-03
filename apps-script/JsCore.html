@@ -1,0 +1,438 @@
+<script>
+/* =====================================================================
+ *  JsCore – tiện ích, kết nối API, đọc & phân tích dữ liệu Google Sheets
+ * ===================================================================== */
+const DAY = 86400000;
+var $ = (s, el = document) => el.querySelector(s);
+var $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().replace(/\s+/g, ' ').trim();
+const codeKey = s => norm(s).replace(/[^a-z0-9]/g, '');
+const todayD = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; };
+const addDays = (d, n) => new Date(d.getTime() + n * DAY);
+const diffDays = (a, b) => Math.round((b - a) / DAY); // b - a (ngày)
+const fmtDate = d => d ? `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}` : '';
+const isoDate = d => d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
+
+function parseDate(v) {
+  if (!v) return null;
+  if (v instanceof Date) { const d = new Date(v); d.setHours(0, 0, 0, 0); return d; }
+  const s = String(v).trim();
+  let m = s.match(/^Date\((\d+),(\d+),(\d+)/);
+  if (m) return new Date(+m[1], +m[2], +m[3]);
+  m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+  if (m) { const y = m[3].length === 2 ? 2000 + +m[3] : +m[3]; const d = new Date(y, +m[2] - 1, +m[1]); return isNaN(d) ? null : d; }
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  return null;
+}
+
+/* --------------------------- cài đặt -------------------------------- */
+const DEFAULT_SETTINGS = { warnDays: 7, reqWarnDays: 3, dueSC: 14, dueMH: 30, refreshSec: 60, staleReqDays: 30 };
+function loadSettings() {
+  try { return Object.assign({}, DEFAULT_SETTINGS, JSON.parse(localStorage.getItem('tb_settings') || '{}')); }
+  catch (e) { return Object.assign({}, DEFAULT_SETTINGS); }
+}
+function saveSettings(s) { localStorage.setItem('tb_settings', JSON.stringify(s)); }
+
+/* --------------------------- API ------------------------------------ */
+const IS_GAS = typeof google !== 'undefined' && google.script && google.script.run;
+function api(fn, ...args) {
+  if (IS_GAS) {
+    return new Promise((resolve, reject) => {
+      google.script.run.withSuccessHandler(resolve).withFailureHandler(e => reject(new Error(e && e.message || String(e))))[fn](...args);
+    });
+  }
+  // Chế độ chạy thử cục bộ (local/server.js)
+  return fetch('/api/' + fn, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args) })
+    .then(r => r.json()).then(j => { if (j.error) throw new Error(j.error); return j.result; });
+}
+
+/* --------------------------- gviz ----------------------------------- */
+function parseGviz(text) {
+  if (!text) return { headers: [], rows: [] };
+  const start = text.indexOf('(');
+  const end = text.lastIndexOf(')');
+  const json = JSON.parse(text.slice(start + 1, end));
+  if (json.status === 'error') throw new Error((json.errors || []).map(e => e.detailed_message || e.message).join('; '));
+  const cols = json.table.cols;
+  let headers = cols.map((c, i) => String(c.label || '').trim() || ('Cột ' + String.fromCharCode(65 + i)));
+  let rows = (json.table.rows || []).map(r => cols.map((c, i) => {
+    const cell = r.c && r.c[i];
+    if (!cell || cell.v == null) return cell && cell.f ? String(cell.f) : '';
+    if (c.type === 'date' || c.type === 'datetime') {
+      const d = parseDate(cell.v); return d ? fmtDate(d) : (cell.f || '');
+    }
+    if (c.type === 'number') return cell.f != null ? String(cell.f) : String(cell.v);
+    if (c.type === 'boolean') return cell.v ? 'TRUE' : 'FALSE';
+    return String(cell.v);
+  })).filter(r => r.some(v => String(v).trim() !== ''));
+
+  // Khi một số cột trong sheet trộn lẫn kiểu dữ liệu (VD: số lượng "2" và "100m"),
+  // Google gviz để trống cols.label và đẩy dòng tiêu đề xuống rows[0].
+  if (cols.every(c => !String(c.label || '').trim()) && rows.length > 0) {
+    const firstRow = rows[0];
+    headers = firstRow.map((h, i) => String(h || '').trim() || ('Cột ' + String.fromCharCode(65 + i)));
+    // Đoán tên các cột bị gviz nuốt tiêu đề do kiểu number/date ở dòng 1 (như STT, Số lượng, Ngày)
+    const nh = headers.map(norm);
+    if (nh[1] === 'ten vat tu' && nh[2] === 'quy cach') {
+      if (/^cot a$/i.test(nh[0])) headers[0] = 'STT';
+      if (/^cot d$/i.test(nh[3])) headers[3] = 'Số lượng đề nghị';
+      if (/^cot e$/i.test(nh[4])) headers[4] = 'Ngày đề nghị';
+      if (/^cot g$/i.test(nh[6])) headers[6] = 'Ngày nhập kho';
+    }
+    rows = rows.slice(1);
+  }
+  return { headers, rows };
+}
+
+/** Ánh xạ tên cột linh hoạt (không phân biệt dấu/hoa thường) */
+function mapColumns(headers, aliases) {
+  const nh = headers.map(norm);
+  const idx = {};
+  for (const [field, list] of Object.entries(aliases)) {
+    let k = -1;
+    for (const a of list) { k = nh.indexOf(a); if (k >= 0) break; }
+    if (k < 0) for (const a of list) { if (a.length < 6) continue; k = nh.findIndex(h => h.includes(a)); if (k >= 0) break; }
+    idx[field] = k;
+  }
+  return idx;
+}
+function toObjects(table, aliases) {
+  const idx = mapColumns(table.headers, aliases);
+  const used = new Set(Object.values(idx).filter(i => i >= 0));
+  const objs = table.rows.map((r, n) => {
+    const o = { _row: n + 2, _extra: {} };
+    for (const [f, i] of Object.entries(idx)) o[f] = i >= 0 ? String(r[i] || '').trim() : '';
+    table.headers.forEach((h, i) => { if (!used.has(i) && r[i] !== '' && !/^cot [a-z]+$/i.test(norm(h))) o._extra[h] = r[i]; });
+    return o;
+  });
+  return { objs, idx };
+}
+
+const DEVICE_COLS = {
+  stt: ['stt'], workshop: ['xuong'], area: ['khu vuc'], floor: ['tang', 'vi tri tang'], code: ['ma thiet bi', 'ma tb'],
+  name: ['ten thiet bi', 'ten tb'], spec: ['thong so', 'thong so ky thuat'], status: ['trang thai', 'tinh trang'],
+  task: ['hang muc bao tri', 'hang muc bao duong'], recvDept: ['bo phan tiep nhan'], execDept: ['bo phan thuc hien'],
+  lastMaint: ['bao tri gan nhat', 'ngay bao tri gan nhat', 'bao duong gan nhat'], interval: ['thoi gian bao tri', 'chu ky bao tri', 'chu ky'],
+  duration: ['du kien thoi gian', 'thoi gian thuc hien'], nextMaint: ['bao tri tiep theo', 'ngay bao tri tiep theo', 'ke hoach bao tri'],
+  note: ['ghi chu/danh gia', 'ghi chu', 'danh gia']
+};
+const REQUEST_COLS = {
+  id: ['ma phieu', 'so phieu'], item: ['ten vat tu', 'vat tu', 'hang muc'], code: ['ma thiet bi', 'ma tb'], workshop: ['xuong', 'bo phan de nghi'],
+  kind: ['noi dung de xuat', 'noi dung de nghi', 'loai de nghi', 'noi dung'], date: ['ngay de nghi', 'ngay tiep nhan', 'ngay lap'],
+  receiver: ['nguoi tiep nhan'], position: ['chuc vu'],
+  statusText: ['tinh trang', 'trang thai'],
+  reason: ['tien do - nguyen nhan', 'tien do nguyen nhan', 'nguyen nhan', 'hien trang', 'tien do'],
+  dept: ['bo phan tiep nhan', 'don vi tiep nhan'], due: ['du kien hoan thanh', 'thoi gian hoan thanh du kien', 'han hoan thanh', 'ngay du kien'],
+  doneDate: ['ngay nhan', 'ngay hoan thanh', 'ngay thuc te hoan thanh'], progress: ['% tien do', 'phan tram'], note: ['ghi chu']
+};
+const MATERIAL_COLS = {
+  stt: ['stt'], item: ['ten vat tu', 'loai vat tu', 'vat tu'], spec: ['quy cach', 'thong so', 'model'],
+  qty: ['so luong de nghi', 'so luong', 'sl'], date: ['ngay de nghi', 'ngay lap'],
+  warehouseStatus: ['tinh trang', 'trang thai kho', 'trang thai'],
+  warehouseDate: ['ngay nhap kho', 'ngay ve kho'],
+  workshopConfirm: ['xac nhan', 'nhan ve xuong', 'xac nhan xuong'],
+  code: ['ma thiet bi', 'ma tb'], note: ['ghi chu']
+};
+const REPAIR_COLS = {
+  tt: ['tt', 'stt'], code: ['ma thiet bi'], name: ['ten thiet bi'], task: ['hang muc bao tri', 'hang muc'], owner: ['nguoi phu trach'],
+  content: ['noi dung thuc hien'], progress: ['tien do bao tri', 'tien do'], start: ['ngay thuc hien', 'ngay bat dau'],
+  due: ['thoi han hoan thanh', 'han hoan thanh'], doneDate: ['ngay hoan thanh', 'ngay xong'], reviewer: ['nguoi danh gia'], note: ['ghi chu']
+};
+
+/* ------------------------ chu kỳ bảo dưỡng --------------------------- */
+const NUMWORDS = { mot: 1, hai: 2, ba: 3, bon: 4, tu: 4, nam: 5, sau: 6, bay: 7, tam: 8, chin: 9, muoi: 10, nua: 0.5 };
+function parseDuration(raw) {
+  // trả về số ngày, hoặc null
+  const s = norm(raw);
+  if (!s) return null;
+  const units = { ngay: 1, tuan: 7, thang: 30.4, quy: 91, nam: 365 };
+  let m = s.match(/(\d+(?:[.,]\d+)?)\s*(ngay|tuan|thang|quy|nam)/);
+  if (m) return Math.round(parseFloat(m[1].replace(',', '.')) * units[m[2]]);
+  m = s.match(/\b(mot|hai|ba|bon|tu|nam|sau|bay|tam|chin|muoi|nua)\s+(ngay|tuan|thang|quy|nam)\b/);
+  if (m) return Math.round(NUMWORDS[m[1]] * units[m[2]]);
+  m = s.match(/\b(hang|moi)\s+(ngay|tuan|thang|quy|nam)\b/);
+  if (m) return units[m[2]];
+  m = s.match(/\b(ngay|tuan|thang|quy|nam)\b/);
+  if (m) return units[m[1]];
+  return null;
+}
+
+/* ------------------------ trạng thái ---------------------------------- */
+const STATES = {
+  ok: { label: 'Hoạt động tốt', color: '#2563eb', order: 5 },
+  due: { label: 'Sắp đến hạn bảo dưỡng', color: '#f97316', order: 3 },
+  overdue: { label: 'Quá hạn bảo dưỡng', color: '#ea580c', order: 2 },
+  maint: { label: 'Đang bảo dưỡng', color: '#8b5cf6', order: 1 },
+  broken: { label: 'Đang hư / sửa chữa', color: '#dc2626', order: 0 },
+  off: { label: 'Không sử dụng', color: '#64748b', order: 6 }
+};
+const RX_OFF = /\b(khong su dung|ngung su dung|thanh ly|da thanh ly|ngung hoat dong han)\b/;
+const RX_BROKEN = /\b(hu|hong|hu hong|bi hu|su co|dung may|ngung hoat dong|cho sua|dang sua|sua chua|cho vat tu|bao hu)\b/;
+const RX_MAINT = /\b(dang bao duong|dang bao tri|bao duong|bao tri|dang bd)\b/;
+const RX_DONE = /\b(hoan thanh|hoan tat|da xong|xong|da ban giao|da nghiem thu|dat yeu cau|da sua xong|da mua|da nhan hang|da ve|dong phieu|da xu ly)\b/;
+const RX_NOTDONE = /\b(chua hoan thanh|chua xong|chua co|chua mua|chua ve)\b/;
+const isDoneText = t => { const n = norm(t); return RX_DONE.test(n) && !RX_NOTDONE.test(n); };
+
+/* Ước lượng % tiến độ của phiếu từ "Hiện trạng" */
+const REQ_STAGES = [
+  [/hoan thanh|hoan tat|da xong|da ban giao|nghiem thu|dong phieu|da xu ly/, 100, 'Hoàn thành'],
+  [/da nhan hang|da ve|da mua|dang lap dat|dang thay/, 85, 'Đã có vật tư'],
+  [/dang sua|dang thuc hien|dang gia cong|dang xu ly/, 65, 'Đang thực hiện'],
+  [/cho don vi|cho nha cung cap|cho giao hang|dang dat hang|da dat/, 55, 'Chờ đơn vị/NCC'],
+  [/cho mua|dang mua/, 45, 'Chờ mua'],
+  [/duyet gia|bao gia|cho duyet|trinh duyet/, 30, 'Chờ duyệt giá'],
+  [/ke hoach|khao sat|kiem tra|lien he/, 15, 'Lên kế hoạch'],
+  [/chua co chu truong|tam dung|tam hoan|huy/, 5, 'Chưa có chủ trương']
+];
+function reqStage(state) {
+  const n = norm(state);
+  if (!n) return { pct: 0, stage: 'Chưa cập nhật' };
+  for (const [rx, pct, stage] of REQ_STAGES) if (rx.test(n)) return { pct, stage };
+  return { pct: 20, stage: 'Đang xử lý' };
+}
+
+/* ------------------------ dựng mô hình ------------------------------- */
+function buildModel(raw, settings, layout) {
+  const today = todayD();
+  const M = { devices: [], requests: [], materials: [], repairs: [], history: [], issues: { data: [] }, cols: {}, errors: raw.errors || {}, today };
+
+  // Thiết bị
+  if (raw.devices) {
+    const t = toObjects(parseGviz(raw.devices), DEVICE_COLS);
+    M.cols.devices = t.idx;
+    M.devices = t.objs.filter(o => o.code || o.name).map(o => Object.assign(o, { key: codeKey(o.code) || ('row' + o._row) }));
+  }
+  // Phiếu đề nghị (Theo dõi đề xuất)
+  if (raw.requests) {
+    const t = toObjects(parseGviz(raw.requests), REQUEST_COLS);
+    M.cols.requests = t.idx;
+    M.requests = t.objs.filter(o => o.id || o.item);
+  }
+  // Theo dõi vật tư đề nghị
+  if (raw.materials) {
+    const t = toObjects(parseGviz(raw.materials), MATERIAL_COLS);
+    M.cols.materials = t.idx;
+    M.materials = t.objs.filter(o => o.item);
+  }
+  // Theo dõi SC-BD
+  if (raw.repairs) {
+    const t = toObjects(parseGviz(raw.repairs), REPAIR_COLS);
+    M.cols.repairs = t.idx;
+    M.repairs = t.objs.filter(o => o.code || o.name || o.task);
+  }
+  M.history = (raw.history || []).slice();
+
+  const byKey = new Map(M.devices.map(d => [d.key, d]));
+  const findDev = code => byKey.get(codeKey(code));
+
+  // --- SC-BD records
+  // Nếu cột Ngày hoàn thành (doneDate) có giá trị thì thiết bị đó đã hoàn thành sửa chữa, bảo dưỡng
+  for (const r of M.repairs) {
+    r.startD = parseDate(r.start); r.dueD = parseDate(r.due); r.doneD = parseDate(r.doneDate);
+    r.done = !!r.doneD || String(r.doneDate || '').trim() !== '' || isDoneText(r.progress) || isDoneText(r.note);
+    r.isMaint = RX_MAINT.test(norm(r.task)) || !/sua/.test(norm(r.task));
+    r.late = !r.done && /tre/.test(norm(r.note + ' ' + r.progress));
+    r.daysLeft = r.dueD ? diffDays(today, r.dueD) : null;
+    r.overdue = !r.done && r.dueD && r.daysLeft < 0;
+    r.pct = r.done ? 100 : (estimatePct(r.startD, r.dueD, today) || (r.progress ? 40 : 15));
+    r.dev = findDev(r.code);
+  }
+
+  // --- Phiếu đề nghị (Theo dõi đề xuất)
+  for (const q of M.requests) {
+    q.type = /^pmh|mua/.test(norm(q.id)) || /mua/.test(norm(q.kind)) ? 'MH' : 'SC';
+    q.typeLabel = q.type === 'MH' ? 'Mua mới / Vật tư' : 'Sửa chữa';
+    q.dateD = parseDate(q.date);
+    q.deptLabel = q.dept || (q.position.match(/p\.\s*[^,;]+|phòng\s+[^,;]+/i) || [q.position])[0] || '';
+    q.dueD = parseDate(q.due);
+    q.dueEstimated = false;
+    if (!q.dueD && q.dateD) { q.dueD = addDays(q.dateD, q.type === 'MH' ? settings.dueMH : settings.dueSC); q.dueEstimated = true; }
+    q.doneD = parseDate(q.doneDate);
+
+    // Xác định đã hoàn thành dựa trên cột Tình trạng ("Đã hoàn thành" / "Chưa hoàn thành") hoặc Ngày nhận
+    const stNorm = norm(q.statusText);
+    const isExplicitDone = (stNorm.includes('da hoan thanh') || isDoneText(q.statusText)) && !stNorm.includes('chua');
+    const isExplicitNotDone = stNorm.includes('chua hoan thanh') || stNorm.includes('chua xong');
+    q.done = isExplicitDone || (!!q.doneD && !isExplicitNotDone);
+    q.statusLabel = q.statusText || (q.done ? 'Đã hoàn thành' : 'Chưa hoàn thành');
+    q.reasonText = q.reason || '';
+    q.state = q.reasonText || q.statusLabel; // tương thích ngược
+
+    const st = reqStage(q.reasonText || q.statusText);
+    q.stage = q.done ? 'Đã hoàn thành' : st.stage;
+    q.pct = q.done ? 100 : (q.progress ? Math.min(99, parseFloat(String(q.progress).replace(',', '.')) || st.pct) : Math.min(90, st.pct));
+    q.age = q.dateD ? diffDays(q.dateD, q.doneD || today) : null;
+    q.daysLeft = q.dueD ? diffDays(today, rDueOrToday(q)) : null;
+    q.status = q.done ? 'done' : (q.daysLeft != null && q.daysLeft < 0) ? 'overdue' : (q.daysLeft != null && q.daysLeft <= settings.reqWarnDays) ? 'soon' : 'open';
+    q.noUpdate = !q.done && !q.reasonText;
+    q.dev = q.code ? findDev(q.code) : null;
+    q.codeSuggest = q.code && !q.dev ? suggestCode(q.code, M.devices) : null;
+  }
+  function rDueOrToday(q) { return q.dueD; }
+
+  // --- Đề nghị vật tư dự phòng / sửa chữa (Theo dõi vật tư đề nghị)
+  for (const m of M.materials) {
+    m.dateD = parseDate(m.date);
+    m.warehouseDateD = parseDate(m.warehouseDate);
+    const whNorm = norm(m.warehouseStatus);
+    const cfNorm = norm(m.workshopConfirm);
+    // Tình trạng kho: đã nhập kho công ty hay chưa về
+    m.inWarehouse = (whNorm.includes('da nhap') || whNorm.includes('nhap kho') || whNorm.includes('da ve') || !!m.warehouseDateD) && !whNorm.includes('chua');
+    m.warehouseLabel = m.warehouseStatus || (m.inWarehouse ? 'Đã nhập kho công ty' : 'Chưa nhập về');
+    // Xác nhận xưởng: đã nhận về xưởng hay chưa
+    m.inWorkshop = (cfNorm.includes('da nhan') || cfNorm.includes('nhan ve xuong') || cfNorm === 'ok' || cfNorm === 'xong') && !cfNorm.includes('chua');
+    m.workshopLabel = m.workshopConfirm || (m.inWorkshop ? 'Đã nhận về Xưởng' : 'Chưa nhận về Xưởng');
+    // Hoàn thành khi đã nhập kho công ty VÀ (hoặc) đã nhận về xưởng
+    m.done = m.inWorkshop || m.inWarehouse;
+    m.fullyDone = m.inWorkshop;
+    m.age = m.dateD ? diffDays(m.dateD, m.warehouseDateD || today) : null;
+    m.dev = m.code ? findDev(m.code) : null;
+  }
+
+  // --- Lịch sử (sheet LICH_SU_SC_BD)
+  for (const h of M.history) {
+    h.startD = parseDate(h.startDate); h.endD = parseDate(h.endDate); h.loggedD = parseDate(h.loggedAt);
+    h.dev = findDev(h.code);
+  }
+
+  // --- Trạng thái thiết bị
+  const onMap = new Set();
+  (layout && layout.floors || []).forEach(f => f.devices.forEach(d => onMap.add(codeKey(d.c))));
+  for (const d of M.devices) {
+    d.lastMaintSheetD = parseDate(d.lastMaint);
+    d.intervalDays = parseDuration(d.interval);
+    d.durationDays = parseDuration(d.duration);
+    d.repairs = M.repairs.filter(r => r.dev === d);
+    d.openRepairs = d.repairs.filter(r => !r.done);
+    d.requests = M.requests.filter(q => q.dev === d);
+    d.openRequests = d.requests.filter(q => !q.done);
+    d.history = M.history.filter(h => h.dev === d).sort((a, b) => (b.endD || b.startD || 0) - (a.endD || a.startD || 0));
+    d.category = detectDeviceCategory(d.code, d.name);
+    d.onMap = onMap.has(d.key);
+
+    // Ngày BD gần nhất = max(sheet, lịch sử BD hoàn thành, SC-BD hoàn thành)
+    let last = d.lastMaintSheetD, lastSrc = last ? 'sheet' : '';
+    for (const h of d.history) {
+      if (!/bao duong|bao tri/.test(norm(h.type))) continue;
+      const hd = h.endD || h.startD;
+      if (hd && (!last || hd > last)) { last = hd; lastSrc = 'lịch sử'; }
+    }
+    for (const r of d.repairs) if (r.done && r.isMaint) { const rd = r.doneD || r.dueD || r.startD; if (rd && (!last || rd > last)) { last = rd; lastSrc = 'SC-BD'; } }
+    d.lastMaintD = last; d.lastMaintSrc = lastSrc;
+    d.nextMaintD = parseDate(d.nextMaint) || (last && d.intervalDays ? addDays(last, d.intervalDays) : null);
+    d.daysLeft = d.nextMaintD ? diffDays(today, d.nextMaintD) : null;
+
+    // Trạng thái hiệu lực (ưu tiên thao tác mới nhất trên App hoặc cập nhật trên Google Sheet)
+    let statusTxt = d.status;
+    if (d.history.length && d.history[0].statusAfter) {
+      const latestH = d.history[0];
+      const hDate = latestH.endD || latestH.startD || latestH.loggedD;
+      if (!raw.writesSheet || !d.lastMaintSheetD || (hDate && hDate >= d.lastMaintSheetD)) {
+        statusTxt = latestH.statusAfter;
+      }
+    }
+    d.effStatus = statusTxt;
+    const ns = norm(statusTxt);
+    const openMaintRec = d.openRepairs.find(r => r.isMaint);
+    const openFixRec = d.openRepairs.find(r => !r.isMaint);
+    if (RX_OFF.test(ns)) d.state = 'off';
+    else if (RX_BROKEN.test(ns) || openFixRec) d.state = 'broken';
+    else if (RX_MAINT.test(ns) || openMaintRec) d.state = 'maint';
+    else if (d.daysLeft != null && d.daysLeft < 0) d.state = 'overdue';
+    else if (d.daysLeft != null && d.daysLeft <= settings.warnDays) d.state = 'due';
+    else d.state = 'ok';
+    d.standby = /du phong/.test(ns);
+    d.noSchedule = !d.nextMaintD && d.state !== 'off';
+    d.kw = parsePower(d.spec);
+    d.critical = d.kw >= 30 || /cao ap|lo dot|may nen|quat hut say|thap say|beckem|bec phun/.test(norm(d.name + ' ' + d.code));
+  }
+  M.findDev = findDev;
+  M.byKey = byKey;
+  return M;
+}
+
+function estimatePct(start, due, today) {
+  if (!start || !due || due <= start) return null;
+  return Math.max(0, Math.min(99, Math.round((today - start) / (due - start) * 100)));
+}
+const DEVICE_CATEGORIES = [
+  'Bơm cao áp',
+  'Hệ thống Bơm',
+  'Băng tải',
+  'Máy đóng gói',
+  'Thùng quay',
+  'Máy khuấy & Nghiền',
+  'Hệ thống Quạt',
+  'Palang & Thiết bị nâng',
+  'Sàng rung',
+  'Thiết bị phụ trợ & Nhiệt'
+];
+function detectDeviceCategory(code, name) {
+  const c = norm(code).toUpperCase().replace(/\s+/g, '');
+  const n = norm(name);
+  if (/^B-CA/.test(c) || n.includes('bom cao ap')) return 'Bơm cao áp';
+  if (/^B-/.test(c) || n.includes('bom ')) return 'Hệ thống Bơm';
+  if (/^BT-/.test(c) || n.includes('bang tai')) return 'Băng tải';
+  if (/^TĐ-|^TD-|^BTĐ|^BTD/.test(c) || n.includes('dong goi') || n.includes('dan tui') || n.includes('ban tu dong')) return 'Máy đóng gói';
+  if (/^HL\d/.test(c) || n.includes('thung quay')) return 'Thùng quay';
+  if (/^BK-/.test(c) || n.includes('khuay') || /^MN-/.test(c) || n.includes('nghien')) return 'Máy khuấy & Nghiền';
+  if (/^QH/.test(c) || n.includes('quat')) return 'Hệ thống Quạt';
+  if (/^PL-/.test(c) || n.includes('palang') || n.includes('toi')) return 'Palang & Thiết bị nâng';
+  if (/^SANG/.test(c) || n.includes('sang rung')) return 'Sàng rung';
+  return 'Thiết bị phụ trợ & Nhiệt';
+}
+function parsePower(spec) {
+  const s = norm(spec);
+  let m = s.match(/(\d+(?:[.,]\d+)?)\s*kw/); if (m) return parseFloat(m[1].replace(',', '.'));
+  m = s.match(/(\d+(?:[.,]\d+)?)\s*hp/); if (m) return parseFloat(m[1].replace(',', '.')) * 0.746;
+  m = s.match(/(\d+(?:[.,]\d+)?)\s*w\b/); if (m) return parseFloat(m[1].replace(',', '.')) / 1000;
+  return 0;
+}
+function suggestCode(code, devices) {
+  const k = codeKey(code);
+  let best = null, bestScore = 99;
+  for (const d of devices) {
+    if (!d.key) continue;
+    const s = levenshtein(k, d.key);
+    if (s < bestScore) { bestScore = s; best = d; }
+  }
+  return best && bestScore <= 2 ? best.code : null;
+}
+function levenshtein(a, b) {
+  const dp = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return dp[a.length][b.length];
+}
+
+/* ------------------------ UI helpers -------------------------------- */
+function toast(msg, color) {
+  const el = document.createElement('div');
+  el.className = 'toast'; el.style.setProperty('--c', color || 'var(--accent)'); el.innerHTML = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), 5000);
+}
+function loading(on) { $('#loading').classList.toggle('hidden', !on); }
+function pill(state) { const s = STATES[state]; return `<span class="pill" style="--c:${s.color}">${s.label}</span>`; }
+function progressBar(pct, color) {
+  if (pct == null) return '<span class="muted small">—</span>';
+  return `<div style="display:flex;align-items:center;gap:6px"><div class="progress" style="--c:${color || 'var(--accent)'};flex:1"><div style="width:${pct}%"></div></div><small>${pct}%</small></div>`;
+}
+function daysText(n) {
+  if (n == null) return '';
+  if (n < 0) return `<b style="color:#f87171">trễ ${-n} ngày</b>`;
+  if (n === 0) return '<b style="color:#fb923c">hôm nay</b>';
+  return `còn ${n} ngày`;
+}
+function downloadFile(name, content, type) {
+  const blob = new Blob([content], { type: type || 'text/plain;charset=utf-8' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function toCSV(rows) {
+  return '\ufeff' + rows.map(r => r.map(v => `"${String(v == null ? '' : v).replace(/"/g, '""')}"`).join(',')).join('\r\n');
+}
+</script>

@@ -1,0 +1,13 @@
+# Thư mục thư viện & tạm
+node_modules/
+.vercel/
+.env
+.env.*
+
+# Dữ liệu riêng tư / máy cục bộ (không đẩy lên GitHub)
+local_store.json
+Lịch sử thiết bị/
+Bản vẽ MB-TB/
+test_bundle.html
+*.lnk
+public/index.html
