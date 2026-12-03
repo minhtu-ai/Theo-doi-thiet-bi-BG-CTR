@@ -1,7 +1,6 @@
 @echo off
-chcp 65001 >nul
+cd /d "%~dp0"
 title CHIA SE WEB APP INTERNET - THEO DOI THIET BI BG
-cd /d "E:\Theo dõi thiết bị BG"
 
 :: Khởi động server port 3000 nếu chưa chạy
 netstat -ano | findstr :3000 | findstr LISTENING >nul

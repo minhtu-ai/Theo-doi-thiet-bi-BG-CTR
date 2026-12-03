@@ -1,6 +1,6 @@
 @echo off
 title Theo Doi Thiet Bi BG - Launcher
-cd /d "E:\Theo dõi thiết bị BG"
+cd /d "%~dp0"
 
 :: Kiểm tra xem port 3000 đã có tiến trình nào lắng nghe chưa
 netstat -ano | findstr :3000 | findstr LISTENING >nul
