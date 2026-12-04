@@ -36,7 +36,10 @@ const HISTORY_HEADERS = [
   'Ngày hoàn thành', 'Nội dung thực hiện', 'Vật tư thay thế', 'Người/Bộ phận thực hiện',
   'Trạng thái sau', 'Chi phí (VNĐ)', 'Ghi chú', 'Người ghi'
 ];
-const USER_HEADERS = ['Email', 'Mật khẩu', 'Họ tên', 'Quyền (admin/editor/viewer)', 'Kích hoạt (TRUE/FALSE)'];
+const USER_HEADERS = [
+  'Email', 'Mật khẩu', 'Họ tên', 'Quyền (admin/lead_tech/editor/pkt_tech/viewer)',
+  'Kích hoạt (TRUE/FALSE)', 'Bộ phận', 'Chức vụ'
+];
 
 /* ------------------------------------------------------------------------ */
 /*  WEB APP ENTRY & JSON API BRIDGE (cho Vercel / Web App tên miền riêng)   */
@@ -159,7 +162,13 @@ function apiLogin(email, password) {
     // Mã hoá mật khẩu dạng chữ thường sau lần đăng nhập thành công đầu tiên
     if (String(row[1]).indexOf('sha256:') !== 0) sh.getRange(r + 1, 2).setValue(hashPassword_(password));
     cache.remove(failKey);
-    const user = { email: email, name: String(row[2] || email), role: normRole_(row[3]) };
+    const user = {
+      email: email,
+      name: String(row[2] || email),
+      role: normRole_(row[3]),
+      department: String(row[5] || '').trim(),
+      position: String(row[6] || '').trim()
+    };
     const token = signToken_(user);
     cache.put('sess_' + token.slice(-32), JSON.stringify(user), CONFIG.SESSION_HOURS * 3600);
     return { token: token, user: user };
@@ -252,7 +261,14 @@ function apiGetData(token) {
 function apiSaveRequest(token, rec) {
   const user = requireUser_(token);
   if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
-  if (!rec || (!rec.item && !rec.id)) throw new Error('Vui lòng nhập Tên vật tư / Hạng mục đề nghị.');
+
+  const isPktOnly = user.role === 'pkt_tech';
+  if (isPktOnly && (!rec || !rec._sheetRow)) {
+    throw new Error('Tài khoản NV Kỹ thuật PKT chỉ có quyền cập nhật "Tiến độ - Nguyên nhân" cho phiếu đã có.');
+  }
+  if (!isPktOnly && (!rec || (!rec.item && !rec.id))) {
+    throw new Error('Vui lòng nhập Tên vật tư / Hạng mục đề nghị.');
+  }
 
   const canAssign = user.role === 'admin' || user.role === 'lead_tech';
   const lock = LockService.getScriptLock();
@@ -263,6 +279,13 @@ function apiSaveRequest(token, rec) {
     if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.REQUEST_TAB + '".');
     const colMap = getHeaderMap_(sh);
     const rowNum = rec._sheetRow ? Number(rec._sheetRow) : findNextDataRow_(sh, [0, 1, 2]);
+    const cReason = findColIdx_(colMap, ['tien do - nguyen nhan', 'tien do nguyen nhan', 'nguyen nhan', 'hien trang', 'tien do']);
+
+    // NV Kỹ thuật PKT: chỉ được cập nhật duy nhất cột "Tiến độ - Nguyên nhân"
+    if (isPktOnly) {
+      setCell_(sh, rowNum, cReason, rec.reason || '');
+      return { ok: true, rowNum: rowNum, requests: readTableWithRows_(sh) };
+    }
 
     const cId = findColIdx_(colMap, ['ma phieu', 'so phieu']);
     const cItem = findColIdx_(colMap, ['ten vat tu', 'vat tu', 'hang muc']);
@@ -273,7 +296,6 @@ function apiSaveRequest(token, rec) {
     const cRecv = findColIdx_(colMap, ['nguoi tiep nhan']);
     const cPos = findColIdx_(colMap, ['chuc vu']);
     const cStatus = findColIdx_(colMap, ['tinh trang', 'trang thai']);
-    const cReason = findColIdx_(colMap, ['tien do - nguyen nhan', 'tien do nguyen nhan', 'nguyen nhan', 'hien trang', 'tien do']);
     const cDoneDate = findColIdx_(colMap, ['ngay nhan', 'ngay hoan thanh']);
 
     setCell_(sh, rowNum, cId, rec.id || '');
@@ -302,7 +324,9 @@ function apiSaveRequest(token, rec) {
 /** Tạo mới hoặc cập nhật Vật tư đề nghị (sheet "Theo dõi vật tư đề nghị") – tự bổ sung cột "Số lượng duyệt" */
 function apiSaveMaterial(token, rec) {
   const user = requireUser_(token);
-  if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
+  if (user.role === 'viewer' || user.role === 'pkt_tech') {
+    throw new Error('Tài khoản của bạn không có quyền cập nhật mục Vật tư đề nghị.');
+  }
   if (!rec || !rec.item) throw new Error('Vui lòng nhập Tên vật tư.');
 
   const lock = LockService.getScriptLock();
@@ -352,7 +376,9 @@ function apiSaveMaterial(token, rec) {
 /** Tạo mới hoặc cập nhật Sửa chữa – Bảo dưỡng (sheet "Theo dõi SC-BD") */
 function apiSaveRepair(token, rec) {
   const user = requireUser_(token);
-  if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
+  if (user.role === 'viewer' || user.role === 'pkt_tech') {
+    throw new Error('Tài khoản của bạn không có quyền cập nhật mục Theo dõi SC-BD.');
+  }
   if (!rec || (!rec.code && !rec.name)) throw new Error('Vui lòng nhập Mã thiết bị hoặc Tên thiết bị.');
 
   const canAssign = user.role === 'admin' || user.role === 'lead_tech';
@@ -401,7 +427,9 @@ function apiSaveRepair(token, rec) {
 /** Ghi 1 dòng lịch sử sửa chữa / bảo dưỡng (lưu vào cả sheet tổng + file Google Sheet riêng theo từng loại thiết bị) */
 function apiAddHistory(token, rec) {
   const user = requireUser_(token);
-  if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
+  if (user.role === 'viewer' || user.role === 'pkt_tech') {
+    throw new Error('Tài khoản của bạn không có quyền ghi nhận lịch sử sửa chữa – bảo dưỡng.');
+  }
   if (!rec || !rec.code) throw new Error('Thiếu mã thiết bị.');
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
@@ -454,11 +482,21 @@ function apiSaveLayout(token, layoutJson) {
   return true;
 }
 
+function ensureUserExtraCols_(sh) {
+  if (sh.getLastColumn() < 6 || !String(sh.getRange(1, 6).getValue() || '').trim()) {
+    sh.getRange(1, 6).setValue('Bộ phận').setFontWeight('bold').setBackground('#dbeafe');
+  }
+  if (sh.getLastColumn() < 7 || !String(sh.getRange(1, 7).getValue() || '').trim()) {
+    sh.getRange(1, 7).setValue('Chức vụ').setFontWeight('bold').setBackground('#dbeafe');
+  }
+}
+
 /** Quản lý danh sách người dùng và phân quyền trực tiếp trên App (chỉ Admin) */
 function apiGetUsers(token) {
   const user = requireUser_(token);
   if (user.role !== 'admin') throw new Error('Chỉ Quản trị viên mới được xem danh sách phân quyền.');
   const sh = getUsersSheet_();
+  ensureUserExtraCols_(sh);
   const values = sh.getDataRange().getValues();
   const out = [];
   for (let r = 1; r < values.length; r++) {
@@ -468,7 +506,9 @@ function apiGetUsers(token) {
       email: String(row[0]).trim().toLowerCase(),
       name: String(row[2] || '').trim(),
       role: normRole_(row[3]),
-      active: String(row[4]).toUpperCase() !== 'FALSE' && row[4] !== false
+      active: String(row[4]).toUpperCase() !== 'FALSE' && row[4] !== false,
+      department: String(row[5] || '').trim(),
+      position: String(row[6] || '').trim()
     });
   }
   return out;
@@ -482,21 +522,29 @@ function apiSaveUser(token, u) {
   const name = String(u.name || email.split('@')[0]).trim();
   const role = normRole_(u.role);
   const active = u.active !== false && String(u.active).toUpperCase() !== 'FALSE';
+  const department = String(u.department || '').trim();
+  const position = String(u.position || '').trim();
   const pw = String(u.password || '').trim();
 
   const sh = getUsersSheet_();
+  ensureUserExtraCols_(sh);
   const values = sh.getDataRange().getValues();
+  const cache = CacheService.getScriptCache();
+  cache.remove('ucheck_' + email);
+
   for (let r = 1; r < values.length; r++) {
     if (String(values[r][0]).trim().toLowerCase() === email) {
       sh.getRange(r + 1, 3).setValue(name);
       sh.getRange(r + 1, 4).setValue(role);
       sh.getRange(r + 1, 5).setValue(active);
+      sh.getRange(r + 1, 6).setValue(department);
+      sh.getRange(r + 1, 7).setValue(position);
       if (pw) sh.getRange(r + 1, 2).setValue(hashPassword_(pw));
       return apiGetUsers(token);
     }
   }
   if (!pw) throw new Error('Vui lòng đặt mật khẩu cho tài khoản mới.');
-  sh.appendRow([email, hashPassword_(pw), name, role, active]);
+  sh.appendRow([email, hashPassword_(pw), name, role, active, department, position]);
   return apiGetUsers(token);
 }
 
@@ -507,6 +555,7 @@ function apiDeleteUser(token, email) {
   if (email === admin.email) throw new Error('Không thể tự xoá tài khoản Quản trị đang đăng nhập.');
   const sh = getUsersSheet_();
   const values = sh.getDataRange().getValues();
+  CacheService.getScriptCache().remove('ucheck_' + email);
   for (let r = values.length - 1; r >= 1; r--) {
     if (String(values[r][0]).trim().toLowerCase() === email) {
       sh.deleteRow(r + 1);
@@ -573,7 +622,13 @@ function requireUser_(token) {
   for (let r = 1; r < values.length; r++) {
     if (String(values[r][0]).trim().toLowerCase() === payload.email) {
       const active = String(values[r][4]).toUpperCase() !== 'FALSE' && values[r][4] !== false;
-      const u = { email: payload.email, name: String(values[r][2] || payload.email), role: normRole_(values[r][3]) };
+      const u = {
+        email: payload.email,
+        name: String(values[r][2] || payload.email),
+        role: normRole_(values[r][3]),
+        department: String(values[r][5] || '').trim(),
+        position: String(values[r][6] || '').trim()
+      };
       cache.put(uCacheKey, JSON.stringify({ active: active, user: u }), 60);
       if (!active) throw new Error('SESSION_EXPIRED');
       return u;
@@ -586,6 +641,7 @@ function normRole_(v) {
   v = normText_(v);
   if (v === 'admin' || v === 'quan tri' || v === 'quan tri vien') return 'admin';
   if (v === 'lead_tech' || v === 'truong phong' || v === 'truong phong ky thuat' || v === 'tpkt' || v === 'tp ky thuat') return 'lead_tech';
+  if (v === 'pkt_tech' || v === 'nv ky thuat pkt' || v === 'ky thuat pkt' || v === 'pkt') return 'pkt_tech';
   if (v === 'editor' || v === 'sua' || v === 'nhap lieu' || v === 'ky thuat' || v === 'nv ky thuat' || v === 'nv ky thuat xi nghiep') return 'editor';
   return 'viewer';
 }
@@ -617,7 +673,7 @@ function readTechStaff_() {
   for (let r = 1; r < vals.length; r++) {
     const active = String(vals[r][4]).toUpperCase() !== 'FALSE';
     const role = normRole_(vals[r][3]);
-    if (active && (role === 'editor' || role === 'lead_tech' || role === 'admin')) {
+    if (active && (role === 'editor' || role === 'pkt_tech' || role === 'lead_tech' || role === 'admin')) {
       const name = String(vals[r][2] || vals[r][0] || '').trim();
       if (name && out.indexOf(name) < 0) out.push(name);
     }

@@ -234,19 +234,19 @@ const server = http.createServer(async (req, res) => {
           const u = getUsersList().find(x => x.email.toLowerCase() === (email||'').trim().toLowerCase());
           if (!u || u.password !== password) throw new Error('Email không được cấp quyền truy cập hoặc mật khẩu không đúng.');
           if (u.active === false) throw new Error('Tài khoản này đã bị tạm khoá quyền truy cập.');
-          result = { token: 'mock-token-' + u.email, user: { email: u.email, name: u.name, role: u.role } };
+          result = { token: 'mock-token-' + u.email, user: { email: u.email, name: u.name, role: u.role, department: u.department || '', position: u.position || '' } };
         } else if (action === 'apiMe') {
           const [token] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
           const u = getUsersList().find(x => x.email.toLowerCase() === email && x.active !== false);
           if (!u) throw new Error('SESSION_EXPIRED');
-          result = { email: u.email, name: u.name, role: u.role };
+          result = { email: u.email, name: u.name, role: u.role, department: u.department || '', position: u.position || '' };
         } else if (action === 'apiGetUsers') {
           const [token] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
           const admin = getUsersList().find(x => x.email.toLowerCase() === email);
           if (!admin || admin.role !== 'admin') throw new Error('Chỉ Quản trị viên mới được xem danh sách phân quyền.');
-          result = getUsersList().map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false }));
+          result = getUsersList().map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false, department: u.department || '', position: u.position || '' }));
         } else if (action === 'apiSaveUser') {
           const [token, uIn] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
@@ -259,6 +259,8 @@ const server = http.createServer(async (req, res) => {
           if (existing) {
             existing.name = String(uIn.name || existing.name).trim();
             existing.role = uIn.role || existing.role;
+            existing.department = String(uIn.department || '').trim();
+            existing.position = String(uIn.position || '').trim();
             existing.active = uIn.active !== false;
             if (uIn.password) existing.password = String(uIn.password);
           } else {
@@ -268,12 +270,14 @@ const server = http.createServer(async (req, res) => {
               password: String(uIn.password),
               name: String(uIn.name || targetEmail.split('@')[0]).trim(),
               role: uIn.role || 'viewer',
+              department: String(uIn.department || '').trim(),
+              position: String(uIn.position || '').trim(),
               active: uIn.active !== false
             });
           }
           localStore.users = list;
           saveLocalStore();
-          result = list.map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false }));
+          result = list.map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false, department: u.department || '', position: u.position || '' }));
         } else if (action === 'apiDeleteUser') {
           const [token, targetEmail] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
