@@ -48,7 +48,15 @@ function api(fn, ...args) {
     .then(r => r.json()).then(j => { if (j.error) throw new Error(j.error); return j.result; });
 }
 
-/* --------------------------- gviz ----------------------------------- */
+/* --------------------------- gviz / direct table --------------------- */
+function parseTableInput(input) {
+  if (!input) return { headers: [], rows: [], rowNums: [] };
+  if (typeof input === 'object' && Array.isArray(input.headers) && Array.isArray(input.rows)) {
+    return input;
+  }
+  return parseGviz(input);
+}
+
 function parseGviz(text) {
   if (!text) return { headers: [], rows: [] };
   const start = text.indexOf('(');
@@ -68,18 +76,23 @@ function parseGviz(text) {
     return String(cell.v);
   })).filter(r => r.some(v => String(v).trim() !== ''));
 
-  // Khi một số cột trong sheet trộn lẫn kiểu dữ liệu (VD: số lượng "2" và "100m"),
-  // Google gviz để trống cols.label và đẩy dòng tiêu đề xuống rows[0].
+  // Khi một số cột trong sheet trộn lẫn kiểu dữ liệu, Google gviz để trống cols.label và đẩy dòng tiêu đề xuống rows[0].
   if (cols.every(c => !String(c.label || '').trim()) && rows.length > 0) {
     const firstRow = rows[0];
     headers = firstRow.map((h, i) => String(h || '').trim() || ('Cột ' + String.fromCharCode(65 + i)));
-    // Đoán tên các cột bị gviz nuốt tiêu đề do kiểu number/date ở dòng 1 (như STT, Số lượng, Ngày)
     const nh = headers.map(norm);
     if (nh[1] === 'ten vat tu' && nh[2] === 'quy cach') {
       if (/^cot a$/i.test(nh[0])) headers[0] = 'STT';
-      if (/^cot d$/i.test(nh[3])) headers[3] = 'Số lượng đề nghị';
-      if (/^cot e$/i.test(nh[4])) headers[4] = 'Ngày đề nghị';
-      if (/^cot g$/i.test(nh[6])) headers[6] = 'Ngày nhập kho';
+      if (nh[3] === 'don vi') {
+        if (/^cot e$/i.test(nh[4])) headers[4] = 'Số lượng đề nghị';
+        if (/^cot f$/i.test(nh[5])) headers[5] = 'Ngày đề nghị';
+        if (/^cot h$/i.test(nh[7])) headers[7] = 'Ngày nhập kho';
+        if (nh[9] && /^cot j$/i.test(nh[9])) headers[9] = 'Số lượng duyệt';
+      } else {
+        if (/^cot d$/i.test(nh[3])) headers[3] = 'Số lượng đề nghị';
+        if (/^cot e$/i.test(nh[4])) headers[4] = 'Ngày đề nghị';
+        if (/^cot g$/i.test(nh[6])) headers[6] = 'Ngày nhập kho';
+      }
     }
     rows = rows.slice(1);
   }
@@ -102,7 +115,8 @@ function toObjects(table, aliases) {
   const idx = mapColumns(table.headers, aliases);
   const used = new Set(Object.values(idx).filter(i => i >= 0));
   const objs = table.rows.map((r, n) => {
-    const o = { _row: n + 2, _extra: {} };
+    const rowNum = (table.rowNums && table.rowNums[n]) ? table.rowNums[n] : (n + 2);
+    const o = { _row: rowNum, _sheetRow: rowNum, _extra: {} };
     for (const [f, i] of Object.entries(idx)) o[f] = i >= 0 ? String(r[i] || '').trim() : '';
     table.headers.forEach((h, i) => { if (!used.has(i) && r[i] !== '' && !/^cot [a-z]+$/i.test(norm(h))) o._extra[h] = r[i]; });
     return o;
@@ -129,7 +143,10 @@ const REQUEST_COLS = {
 };
 const MATERIAL_COLS = {
   stt: ['stt'], item: ['ten vat tu', 'loai vat tu', 'vat tu'], spec: ['quy cach', 'thong so', 'model'],
-  qty: ['so luong de nghi', 'so luong', 'sl'], date: ['ngay de nghi', 'ngay lap'],
+  unit: ['don vi', 'dvt'],
+  qty: ['so luong de nghi', 'so luong', 'sl'],
+  approvedQty: ['so luong duyet', 'sl duyet', 'duyet mua'],
+  date: ['ngay de nghi', 'ngay lap'],
   warehouseStatus: ['tinh trang', 'trang thai kho', 'trang thai'],
   warehouseDate: ['ngay nhap kho', 'ngay ve kho'],
   workshopConfirm: ['xac nhan', 'nhan ve xuong', 'xac nhan xuong'],
@@ -200,25 +217,25 @@ function buildModel(raw, settings, layout) {
 
   // Thiết bị
   if (raw.devices) {
-    const t = toObjects(parseGviz(raw.devices), DEVICE_COLS);
+    const t = toObjects(parseTableInput(raw.devices), DEVICE_COLS);
     M.cols.devices = t.idx;
     M.devices = t.objs.filter(o => o.code || o.name).map(o => Object.assign(o, { key: codeKey(o.code) || ('row' + o._row) }));
   }
   // Phiếu đề nghị (Theo dõi đề xuất)
   if (raw.requests) {
-    const t = toObjects(parseGviz(raw.requests), REQUEST_COLS);
+    const t = toObjects(parseTableInput(raw.requests), REQUEST_COLS);
     M.cols.requests = t.idx;
     M.requests = t.objs.filter(o => o.id || o.item);
   }
   // Theo dõi vật tư đề nghị
   if (raw.materials) {
-    const t = toObjects(parseGviz(raw.materials), MATERIAL_COLS);
+    const t = toObjects(parseTableInput(raw.materials), MATERIAL_COLS);
     M.cols.materials = t.idx;
     M.materials = t.objs.filter(o => o.item);
   }
   // Theo dõi SC-BD
   if (raw.repairs) {
-    const t = toObjects(parseGviz(raw.repairs), REPAIR_COLS);
+    const t = toObjects(parseTableInput(raw.repairs), REPAIR_COLS);
     M.cols.repairs = t.idx;
     M.repairs = t.objs.filter(o => o.code || o.name || o.task);
   }

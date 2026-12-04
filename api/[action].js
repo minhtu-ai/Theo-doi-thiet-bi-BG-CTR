@@ -193,7 +193,7 @@ module.exports = async (req, res) => {
       const admin = verifyToken(args[0]);
       if (admin.role !== 'admin') throw new Error('Chỉ Quản trị viên mới được xem danh sách phân quyền.');
       result = getFallbackUsers().map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false }));
-    } else if (['apiAddHistory', 'apiSaveLayout', 'apiSaveUser', 'apiDeleteUser', 'apiChangePassword'].includes(action)) {
+    } else if (['apiAddHistory', 'apiSaveLayout', 'apiSaveUser', 'apiDeleteUser', 'apiChangePassword', 'apiSaveRequest', 'apiSaveMaterial', 'apiSaveRepair'].includes(action)) {
       throw new Error('Web App chưa nối Cầu nối ghi Google Sheets (APPS_SCRIPT_URL). Hãy hoàn tất Bước 3 trong file HUONG_DAN_DEPLOY_WEB.md (mất 2 phút) để lưu dữ liệu vĩnh viễn lên Google Sheets & Google Drive.');
     } else {
       throw new Error('Không hỗ trợ API: ' + action);

@@ -129,7 +129,10 @@
 
         <!-- 1. Tờ trình đề xuất (Sheet "Theo dõi đề xuất") -->
         <div class="card">
-          <h3>📋 1. Theo dõi tờ trình đề xuất sửa chữa &amp; mua mới (sheet “Theo dõi đề xuất”)</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <h3 style="margin:0">📋 1. Theo dõi tờ trình đề xuất sửa chữa &amp; mua mới (sheet “Theo dõi đề xuất”)</h3>
+            <button class="btn sm primary editor-only" id="addReqBtn">＋ Tạo phiếu sửa chữa / đề nghị mới</button>
+          </div>
           <div class="filters">
             <div class="seg" id="reqTypeSeg">
               <button data-v="all" class="active">Tất cả</button><button data-v="SC">Sửa chữa</button><button data-v="MH">Mua vật tư / Mua mới</button>
@@ -153,6 +156,7 @@
           <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
             <h3 style="margin:0">📦 2. Theo dõi đề nghị mua vật tư dự phòng &amp; sửa chữa (sheet “Theo dõi vật tư đề nghị”)</h3>
             <div class="filters" style="margin:0">
+              <button class="btn sm primary editor-only" id="addMatBtn">＋ Thêm đề nghị vật tư mới</button>
               <select id="matWhSel" class="input sm">
                 <option value="all">Mọi tình trạng Kho</option>
                 <option value="pending">Chưa nhập về Kho</option>
@@ -170,7 +174,10 @@
 
         <!-- 3. Theo dõi SC-BD thiết bị (Sheet "Theo dõi SC-BD") -->
         <div class="card">
-          <h3>🛠️ 3. Theo dõi thiết bị sửa chữa – bảo dưỡng (sheet “Theo dõi SC-BD”)</h3>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <h3 style="margin:0">🛠️ 3. Theo dõi thiết bị sửa chữa – bảo dưỡng (sheet “Theo dõi SC-BD”)</h3>
+            <button class="btn sm primary editor-only" id="addRepairBtn">＋ Thêm hạng mục SC-BD mới</button>
+          </div>
           <div class="table-wrap"><table class="tbl" id="repairTable"></table></div>
         </div>
       </section>

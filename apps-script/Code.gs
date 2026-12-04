@@ -73,7 +73,10 @@ function doPost(e) {
       apiSaveLayout: apiSaveLayout,
       apiGetUsers: apiGetUsers,
       apiSaveUser: apiSaveUser,
-      apiDeleteUser: apiDeleteUser
+      apiDeleteUser: apiDeleteUser,
+      apiSaveRequest: apiSaveRequest,
+      apiSaveMaterial: apiSaveMaterial,
+      apiSaveRepair: apiSaveRepair
     };
     const fn = handlers[body.action];
     if (!fn) throw new Error('Không hỗ trợ API: ' + body.action);
@@ -197,19 +200,6 @@ function apiChangePassword(token, oldPw, newPw) {
 function apiGetData(token) {
   const user = requireUser_(token);
   const oauth = ScriptApp.getOAuthToken();
-  const sources = [
-    { key: 'devices', id: CONFIG.DEVICE_SHEET_ID, tab: CONFIG.DEVICE_TAB },
-    { key: 'requests', id: CONFIG.REQUEST_SHEET_ID, tab: CONFIG.REQUEST_TAB },
-    { key: 'materials', id: CONFIG.REQUEST_SHEET_ID, tab: CONFIG.MATERIAL_TAB },
-    { key: 'repairs', id: CONFIG.REQUEST_SHEET_ID, tab: CONFIG.REPAIR_TAB }
-  ];
-  const responses = UrlFetchApp.fetchAll(sources.map(function (s) {
-    return {
-      url: 'https://docs.google.com/spreadsheets/d/' + s.id + '/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent(s.tab),
-      headers: { Authorization: 'Bearer ' + oauth },
-      muteHttpExceptions: true
-    };
-  }));
   const out = {
     user: user,
     mode: 'apps-script',
@@ -221,20 +211,191 @@ function apiGetData(token) {
     },
     errors: {}
   };
-  sources.forEach(function (s, i) {
-    const res = responses[i];
-    const text = res.getContentText('UTF-8');
-    if (res.getResponseCode() !== 200 || text.indexOf('google.visualization.Query.setResponse') < 0) {
-      out.errors[s.key] = 'Không đọc được sheet "' + s.tab + '" (HTTP ' + res.getResponseCode() + ')';
-      out[s.key] = null;
+
+  // Đọc DS TB qua gviz nhanh
+  try {
+    const devRes = UrlFetchApp.fetch(
+      'https://docs.google.com/spreadsheets/d/' + CONFIG.DEVICE_SHEET_ID + '/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent(CONFIG.DEVICE_TAB),
+      { headers: { Authorization: 'Bearer ' + oauth }, muteHttpExceptions: true }
+    );
+    const text = devRes.getContentText('UTF-8');
+    if (devRes.getResponseCode() !== 200 || text.indexOf('google.visualization.Query.setResponse') < 0) {
+      out.errors.devices = 'Không đọc được sheet "' + CONFIG.DEVICE_TAB + '" (HTTP ' + devRes.getResponseCode() + ')';
+      out.devices = null;
     } else {
-      out[s.key] = text;
+      out.devices = text;
     }
-  });
+  } catch (e) {
+    out.devices = null;
+    out.errors.devices = e.message;
+  }
+
+  // Đọc trực tiếp 3 sheet đề nghị / vật tư / SC-BD để có chính xác số dòng thực (_sheetRow) và tên cột chuẩn
+  try {
+    const reqSS = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    out.requests = readTableWithRows_(reqSS.getSheetByName(CONFIG.REQUEST_TAB));
+    out.materials = readTableWithRows_(reqSS.getSheetByName(CONFIG.MATERIAL_TAB));
+    out.repairs = readTableWithRows_(reqSS.getSheetByName(CONFIG.REPAIR_TAB));
+  } catch (e) {
+    out.errors.requests = e.message;
+  }
+
+  // Danh sách nhân sự kỹ thuật để Trưởng phòng KT phân công nhanh
+  try { out.techStaff = readTechStaff_(); } catch (e) { out.techStaff = []; }
   try { out.history = readHistory_(); } catch (e) { out.history = []; out.errors.history = e.message; }
   try { out.historyFiles = readHistoryFilesMap_(); } catch (e) { out.historyFiles = {}; }
   try { out.layout = readLayout_(); } catch (e) { out.layout = null; out.errors.layout = e.message; }
   return out;
+}
+
+/** Tạo mới hoặc cập nhật Phiếu đề xuất sửa chữa / mua mới (sheet "Theo dõi đề xuất") */
+function apiSaveRequest(token, rec) {
+  const user = requireUser_(token);
+  if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
+  if (!rec || (!rec.item && !rec.id)) throw new Error('Vui lòng nhập Tên vật tư / Hạng mục đề nghị.');
+
+  const canAssign = user.role === 'admin' || user.role === 'lead_tech';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const sh = ss.getSheetByName(CONFIG.REQUEST_TAB);
+    if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.REQUEST_TAB + '".');
+    const colMap = getHeaderMap_(sh);
+    const rowNum = rec._sheetRow ? Number(rec._sheetRow) : findNextDataRow_(sh, [0, 1, 2]);
+
+    const cId = findColIdx_(colMap, ['ma phieu', 'so phieu']);
+    const cItem = findColIdx_(colMap, ['ten vat tu', 'vat tu', 'hang muc']);
+    const cCode = findColIdx_(colMap, ['ma thiet bi', 'ma tb']);
+    const cWs = findColIdx_(colMap, ['xuong', 'bo phan de nghi']);
+    const cKind = findColIdx_(colMap, ['noi dung de xuat', 'noi dung de nghi', 'loai de nghi', 'noi dung']);
+    const cDate = findColIdx_(colMap, ['ngay tiep nhan', 'ngay de nghi', 'ngay lap']);
+    const cRecv = findColIdx_(colMap, ['nguoi tiep nhan']);
+    const cPos = findColIdx_(colMap, ['chuc vu']);
+    const cStatus = findColIdx_(colMap, ['tinh trang', 'trang thai']);
+    const cReason = findColIdx_(colMap, ['tien do - nguyen nhan', 'tien do nguyen nhan', 'nguyen nhan', 'hien trang', 'tien do']);
+    const cDoneDate = findColIdx_(colMap, ['ngay nhan', 'ngay hoan thanh']);
+
+    setCell_(sh, rowNum, cId, rec.id || '');
+    setCell_(sh, rowNum, cItem, rec.item || '');
+    setCell_(sh, rowNum, cCode, rec.code || '');
+    setCell_(sh, rowNum, cWs, rec.workshop || '');
+    setCell_(sh, rowNum, cKind, rec.kind || 'Sửa chữa');
+    if (rec.date !== undefined) setDateCell_(sh, rowNum, cDate, rec.date);
+
+    // Chỉ Trưởng phòng Kỹ thuật (lead_tech) hoặc Admin mới có quyền phân công Người tiếp nhận
+    if (canAssign) {
+      if (rec.receiver !== undefined) setCell_(sh, rowNum, cRecv, rec.receiver);
+      if (rec.position !== undefined) setCell_(sh, rowNum, cPos, rec.position);
+    }
+
+    setCell_(sh, rowNum, cStatus, rec.statusText || 'Chưa hoàn thành');
+    setCell_(sh, rowNum, cReason, rec.reason || '');
+    if (rec.doneDate !== undefined) setDateCell_(sh, rowNum, cDoneDate, rec.doneDate);
+
+    return { ok: true, rowNum: rowNum, requests: readTableWithRows_(sh) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Tạo mới hoặc cập nhật Vật tư đề nghị (sheet "Theo dõi vật tư đề nghị") – tự bổ sung cột "Số lượng duyệt" */
+function apiSaveMaterial(token, rec) {
+  const user = requireUser_(token);
+  if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
+  if (!rec || !rec.item) throw new Error('Vui lòng nhập Tên vật tư.');
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const sh = ss.getSheetByName(CONFIG.MATERIAL_TAB);
+    if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.MATERIAL_TAB + '".');
+
+    // Tự động thêm cột "Số lượng duyệt" nếu trên Google Sheet chưa có
+    ensureHeaderColumn_(sh, ['so luong duyet', 'sl duyet', 'duyet mua'], 'Số lượng duyệt');
+    const colMap = getHeaderMap_(sh);
+    const isNew = !rec._sheetRow;
+    const rowNum = isNew ? findNextDataRow_(sh, [1, 2]) : Number(rec._sheetRow);
+
+    const cStt = findColIdx_(colMap, ['stt']);
+    const cItem = findColIdx_(colMap, ['ten vat tu', 'loai vat tu', 'vat tu']);
+    const cSpec = findColIdx_(colMap, ['quy cach', 'thong so', 'model']);
+    const cUnit = findColIdx_(colMap, ['don vi', 'dvt']);
+    const cQty = findColIdx_(colMap, ['so luong de nghi', 'so luong', 'sl']);
+    const cAppQty = findColIdx_(colMap, ['so luong duyet', 'sl duyet', 'duyet mua']);
+    const cDate = findColIdx_(colMap, ['ngay de nghi', 'ngay lap']);
+    const cWhStatus = findColIdx_(colMap, ['tinh trang', 'trang thai kho', 'trang thai']);
+    const cWhDate = findColIdx_(colMap, ['ngay nhap kho', 'ngay ve kho']);
+    const cConfirm = findColIdx_(colMap, ['xac nhan', 'nhan ve xuong', 'xac nhan xuong']);
+
+    if (isNew && cStt >= 0) {
+      const nextStt = getNextSequentialNumber_(sh, cStt);
+      setCell_(sh, rowNum, cStt, nextStt);
+    }
+    setCell_(sh, rowNum, cItem, rec.item || '');
+    setCell_(sh, rowNum, cSpec, rec.spec || '');
+    if (cUnit >= 0 && rec.unit !== undefined) setCell_(sh, rowNum, cUnit, rec.unit || '');
+    setCell_(sh, rowNum, cQty, rec.qty || '');
+    if (cAppQty >= 0 && rec.approvedQty !== undefined) setCell_(sh, rowNum, cAppQty, rec.approvedQty);
+    if (rec.date !== undefined) setDateCell_(sh, rowNum, cDate, rec.date);
+    setCell_(sh, rowNum, cWhStatus, rec.warehouseStatus || 'Chưa về');
+    if (rec.warehouseDate !== undefined) setDateCell_(sh, rowNum, cWhDate, rec.warehouseDate);
+    setCell_(sh, rowNum, cConfirm, rec.workshopConfirm || 'Chưa nhận về xưởng');
+
+    return { ok: true, rowNum: rowNum, materials: readTableWithRows_(sh) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Tạo mới hoặc cập nhật Sửa chữa – Bảo dưỡng (sheet "Theo dõi SC-BD") */
+function apiSaveRepair(token, rec) {
+  const user = requireUser_(token);
+  if (user.role === 'viewer') throw new Error('Tài khoản chỉ có quyền xem.');
+  if (!rec || (!rec.code && !rec.name)) throw new Error('Vui lòng nhập Mã thiết bị hoặc Tên thiết bị.');
+
+  const canAssign = user.role === 'admin' || user.role === 'lead_tech';
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const ss = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const sh = ss.getSheetByName(CONFIG.REPAIR_TAB);
+    if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.REPAIR_TAB + '".');
+    const colMap = getHeaderMap_(sh);
+    const isNew = !rec._sheetRow;
+    const rowNum = isNew ? findNextDataRow_(sh, [1, 2, 3]) : Number(rec._sheetRow);
+
+    const cTt = findColIdx_(colMap, ['tt', 'stt']);
+    const cCode = findColIdx_(colMap, ['ma thiet bi']);
+    const cName = findColIdx_(colMap, ['ten thiet bi']);
+    const cTask = findColIdx_(colMap, ['hang muc bao tri', 'hang muc']);
+    const cOwner = findColIdx_(colMap, ['nguoi phu trach']);
+    const cContent = findColIdx_(colMap, ['noi dung thuc hien']);
+    const cProg = findColIdx_(colMap, ['tien do bao tri', 'tien do']);
+    const cStart = findColIdx_(colMap, ['ngay thuc hien', 'ngay bat dau']);
+    const cDue = findColIdx_(colMap, ['thoi han hoan thanh', 'han hoan thanh']);
+    const cDone = findColIdx_(colMap, ['ngay hoan thanh', 'ngay xong']);
+    const cRev = findColIdx_(colMap, ['nguoi danh gia']);
+    const cNote = findColIdx_(colMap, ['ghi chu']);
+
+    if (isNew && cTt >= 0) setCell_(sh, rowNum, cTt, getNextSequentialNumber_(sh, cTt));
+    setCell_(sh, rowNum, cCode, rec.code || '');
+    setCell_(sh, rowNum, cName, rec.name || '');
+    setCell_(sh, rowNum, cTask, rec.task || '');
+    if (canAssign && rec.owner !== undefined) setCell_(sh, rowNum, cOwner, rec.owner || '');
+    setCell_(sh, rowNum, cContent, rec.content || '');
+    setCell_(sh, rowNum, cProg, rec.progress || '');
+    if (rec.start !== undefined) setDateCell_(sh, rowNum, cStart, rec.start);
+    if (rec.due !== undefined) setDateCell_(sh, rowNum, cDue, rec.due);
+    if (rec.doneDate !== undefined) setDateCell_(sh, rowNum, cDone, rec.doneDate);
+    if (rec.reviewer !== undefined) setCell_(sh, rowNum, cRev, rec.reviewer || '');
+    setCell_(sh, rowNum, cNote, rec.note || '');
+
+    return { ok: true, rowNum: rowNum, repairs: readTableWithRows_(sh) };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /** Ghi 1 dòng lịch sử sửa chữa / bảo dưỡng (lưu vào cả sheet tổng + file Google Sheet riêng theo từng loại thiết bị) */
@@ -422,10 +583,116 @@ function requireUser_(token) {
 }
 
 function normRole_(v) {
-  v = String(v || '').trim().toLowerCase();
-  if (v === 'admin' || v === 'quản trị') return 'admin';
-  if (v === 'editor' || v === 'sửa' || v === 'nhập liệu') return 'editor';
+  v = normText_(v);
+  if (v === 'admin' || v === 'quan tri' || v === 'quan tri vien') return 'admin';
+  if (v === 'lead_tech' || v === 'truong phong' || v === 'truong phong ky thuat' || v === 'tpkt' || v === 'tp ky thuat') return 'lead_tech';
+  if (v === 'editor' || v === 'sua' || v === 'nhap lieu' || v === 'ky thuat' || v === 'nv ky thuat' || v === 'nv ky thuat xi nghiep') return 'editor';
   return 'viewer';
+}
+
+function readTableWithRows_(sh) {
+  if (!sh) return { headers: [], rows: [], rowNums: [] };
+  const lastR = Math.min(sh.getLastRow(), 500);
+  const lastC = Math.min(sh.getLastColumn(), 25);
+  if (lastR < 1 || lastC < 1) return { headers: [], rows: [], rowNums: [] };
+  const vals = sh.getRange(1, 1, lastR, lastC).getDisplayValues();
+  const headers = vals[0].map(function (h, i) {
+    return String(h || '').trim() || ('Cột ' + String.fromCharCode(65 + i));
+  });
+  const rows = [];
+  const rowNums = [];
+  for (let r = 1; r < vals.length; r++) {
+    if (vals[r].some(function (v) { return String(v || '').trim() !== ''; })) {
+      rows.push(vals[r]);
+      rowNums.push(r + 1); // 1-based row number trên Google Sheet
+    }
+  }
+  return { headers: headers, rows: rows, rowNums: rowNums };
+}
+
+function readTechStaff_() {
+  const sh = getUsersSheet_();
+  const vals = sh.getDataRange().getDisplayValues();
+  const out = [];
+  for (let r = 1; r < vals.length; r++) {
+    const active = String(vals[r][4]).toUpperCase() !== 'FALSE';
+    const role = normRole_(vals[r][3]);
+    if (active && (role === 'editor' || role === 'lead_tech' || role === 'admin')) {
+      const name = String(vals[r][2] || vals[r][0] || '').trim();
+      if (name && out.indexOf(name) < 0) out.push(name);
+    }
+  }
+  return out;
+}
+
+function getHeaderMap_(sh) {
+  const lastC = Math.max(1, Math.min(sh.getLastColumn(), 25));
+  return sh.getRange(1, 1, 1, lastC).getDisplayValues()[0].map(normText_);
+}
+
+function findColIdx_(headersNorm, aliases) {
+  for (let i = 0; i < aliases.length; i++) {
+    const k = headersNorm.indexOf(aliases[i]);
+    if (k >= 0) return k;
+  }
+  for (let i = 0; i < aliases.length; i++) {
+    if (aliases[i].length < 5) continue;
+    for (let j = 0; j < headersNorm.length; j++) {
+      if (headersNorm[j].indexOf(aliases[i]) >= 0) return j;
+    }
+  }
+  return -1;
+}
+
+function ensureHeaderColumn_(sh, aliases, title) {
+  const map = getHeaderMap_(sh);
+  if (findColIdx_(map, aliases) >= 0) return;
+  let lastNonEmptyCol = 0;
+  for (let i = map.length - 1; i >= 0; i--) {
+    if (map[i]) { lastNonEmptyCol = i + 1; break; }
+  }
+  const newCol = lastNonEmptyCol + 1;
+  const cell = sh.getRange(1, newCol);
+  cell.setValue(title).setFontWeight('bold').setBackground('#dbeafe');
+}
+
+function findNextDataRow_(sh, keyCols) {
+  const lastR = Math.min(sh.getLastRow(), 500);
+  const lastC = Math.max(1, Math.min(sh.getLastColumn(), 15));
+  if (lastR <= 1) return 2;
+  const vals = sh.getRange(1, 1, lastR, lastC).getDisplayValues();
+  let lastData = 1;
+  for (let r = 1; r < vals.length; r++) {
+    const has = keyCols.some(function (c) { return c < vals[r].length && String(vals[r][c] || '').trim() !== ''; });
+    if (has) lastData = r + 1;
+  }
+  return lastData + 1;
+}
+
+function getNextSequentialNumber_(sh, colIdx) {
+  const lastR = Math.min(sh.getLastRow(), 500);
+  if (lastR <= 1) return 1;
+  const vals = sh.getRange(2, colIdx + 1, lastR - 1, 1).getValues();
+  let maxN = 0;
+  for (let i = 0; i < vals.length; i++) {
+    const n = Number(vals[i][0]);
+    if (!isNaN(n) && n > maxN) maxN = n;
+  }
+  return maxN + 1;
+}
+
+function setCell_(sh, rowNum, colIdx, val) {
+  if (colIdx < 0) return;
+  sh.getRange(rowNum, colIdx + 1).setValue(val);
+}
+
+function setDateCell_(sh, rowNum, colIdx, val) {
+  if (colIdx < 0) return;
+  const cell = sh.getRange(rowNum, colIdx + 1);
+  if (!val) { cell.setValue(''); return; }
+  const d = parseDate_(val);
+  if (d) cell.setValue(d).setNumberFormat('dd/MM/yyyy');
+  else cell.setValue(String(val));
 }
 
 function hashPassword_(pw) {

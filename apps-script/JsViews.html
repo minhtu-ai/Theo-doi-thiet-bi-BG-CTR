@@ -8,6 +8,25 @@
  *  5. Modal chi tiết thiết bị & Ghi lịch sử SC-BD
  * ===================================================================== */
 
+function canEditOps() {
+  return !!(App.user && ['admin', 'lead_tech', 'editor'].includes(App.user.role));
+}
+function canAssignTech() {
+  return !!(App.user && ['admin', 'lead_tech'].includes(App.user.role));
+}
+function roleLabel(role) {
+  if (role === 'admin') return 'Quản trị viên';
+  if (role === 'lead_tech') return 'Trưởng phòng Kỹ thuật';
+  if (role === 'editor') return 'NV Kỹ thuật Xí nghiệp';
+  return 'Chỉ xem';
+}
+function getTechStaffList() {
+  const set = new Set((App.raw && App.raw.techStaff) || []);
+  (App.model && App.model.requests || []).forEach(q => { if (q.receiver) set.add(q.receiver); });
+  (App.model && App.model.repairs || []).forEach(r => { if (r.owner) set.add(r.owner); });
+  return [...set].filter(Boolean);
+}
+
 const App = {
   token: null,
   user: null,
@@ -54,9 +73,10 @@ const App = {
     $('#userName').textContent = this.user.name || this.user.email;
     $('#ddName').textContent = this.user.name || this.user.email;
     $('#ddEmail').textContent = this.user.email;
-    $('#ddRole').textContent = 'Quyền: ' + (this.user.role === 'admin' ? 'Quản trị viên' : this.user.role === 'editor' ? 'Nhập liệu / Kỹ thuật' : 'Chỉ xem');
+    $('#ddRole').textContent = 'Quyền: ' + roleLabel(this.user.role);
     
     document.body.classList.toggle('is-admin', this.user.role === 'admin');
+    document.body.classList.toggle('is-lead', this.user.role === 'lead_tech' || this.user.role === 'admin');
     document.body.classList.toggle('is-viewer', this.user.role === 'viewer');
 
     this.loadData();
@@ -467,6 +487,10 @@ const RequestsView = {
     $('#matWhSel').onchange = e => { this.matWhFilter = e.target.value; this.renderMaterialTable(); };
     $('#matSearch').oninput = e => { this.matSearch = e.target.value; this.renderMaterialTable(); };
     $('#matExportBtn').onclick = () => this.exportMaterialCSV();
+
+    if ($('#addReqBtn')) $('#addReqBtn').onclick = () => openRequestModal(null);
+    if ($('#addMatBtn')) $('#addMatBtn').onclick = () => openMaterialModal(null);
+    if ($('#addRepairBtn')) $('#addRepairBtn').onclick = () => openRepairModal(null);
   },
 
   renderTable() {
@@ -488,6 +512,8 @@ const RequestsView = {
       return true;
     });
 
+    const editable = canEditOps();
+    const assignable = canAssignTech();
     const modeTxt = this.mode === 'open' ? 'Đang xử lý (Chưa hoàn thành)' : 'Đã hoàn thành';
     $('#reqNote').textContent = `Chế độ "${modeTxt}": hiển thị ${filtered.length} phiếu đề xuất`;
 
@@ -504,11 +530,17 @@ const RequestsView = {
           <th>Tình trạng</th>
           <th>Tiến độ – Nguyên nhân</th>
           <th>Ngày nhận / Hạn</th>
+          ${editable ? '<th>Thao tác</th>' : ''}
         </tr>
       </thead>
       <tbody>
         ${filtered.length ? filtered.map(q => {
           const rowCls = !q.done && q.status === 'overdue' ? 'row-over' : !q.done && q.status === 'soon' ? 'row-soon' : '';
+          const recvCell = q.receiver
+            ? `<b>${esc(q.receiver)}</b><br><small class="muted">${esc(q.position || '')}</small>`
+            : (assignable
+              ? `<button class="btn sm" style="border-color:#38bdf8;color:#38bdf8" onclick="openRequestModal(${q._sheetRow}, true)">👤 Phân công NV</button>`
+              : `<span class="muted small">Chờ TP.KT phân công</span>`);
           return `
           <tr class="${rowCls}">
             <td class="nowrap"><b>${esc(q.id || '—')}</b></td>
@@ -517,7 +549,7 @@ const RequestsView = {
             <td>${esc(q.workshop)}</td>
             <td><span class="pill" style="--c:${q.type==='MH'?'#0284c7':'#2563eb'}">${esc(q.kind || q.typeLabel)}</span></td>
             <td class="nowrap">${q.dateD ? fmtDate(q.dateD) : esc(q.date)}</td>
-            <td>${esc(q.receiver)}<br><small class="muted">${esc(q.position)}</small></td>
+            <td>${recvCell}</td>
             <td class="nowrap">
               <span class="pill" style="--c:${q.done ? 'var(--green)' : '#ea580c'}">${q.done ? '✓ Đã hoàn thành' : '⏳ Chưa hoàn thành'}</span>
             </td>
@@ -526,8 +558,9 @@ const RequestsView = {
               ? (q.doneD ? `<b style="color:var(--green)">Nhận: ${fmtDate(q.doneD)}</b>` : '<span style="color:var(--green)">Đã xong</span>')
               : `${q.dueD ? fmtDate(q.dueD) : '—'}${q.dueEstimated ? '<small class="muted"> (dự kiến)</small>' : ''}<br>${daysText(q.daysLeft)}`
             }</td>
+            ${editable ? `<td class="nowrap"><button class="btn sm" onclick="openRequestModal(${q._sheetRow})">${assignable ? '✏️ Sửa / Phân công' : '✏️ Cập nhật'}</button></td>` : ''}
           </tr>`;
-        }).join('') : `<tr><td colspan="10" class="empty">Không có tờ trình đề xuất nào ở mục "${modeTxt}".</td></tr>`}
+        }).join('') : `<tr><td colspan="${editable ? 11 : 10}" class="empty">Không có tờ trình đề xuất nào ở mục "${modeTxt}".</td></tr>`}
       </tbody>
     `;
   },
@@ -543,12 +576,13 @@ const RequestsView = {
       if (this.matWhFilter === 'in_ws' && !m.inWorkshop) return false;
       if (this.matWhFilter === 'not_ws' && m.inWorkshop) return false;
       if (qNorm) {
-        const full = norm(`${m.stt} ${m.item} ${m.spec} ${m.warehouseLabel} ${m.workshopLabel}`);
+        const full = norm(`${m.stt} ${m.item} ${m.spec} ${m.unit} ${m.warehouseLabel} ${m.workshopLabel}`);
         if (!full.includes(qNorm)) return false;
       }
       return true;
     });
 
+    const editable = canEditOps();
     const modeTxt = this.mode === 'open' ? 'Đang xử lý (Chưa nhập về)' : 'Đã hoàn thành (Đã nhập về Kho / Xưởng)';
     $('#matNote').textContent = `Chế độ "${modeTxt}": hiển thị ${filtered.length} / ${mats.length} mục vật tư đề nghị`;
 
@@ -558,20 +592,31 @@ const RequestsView = {
           <th>STT</th>
           <th>Loại vật tư / Tên vật tư</th>
           <th>Quy cách / Thông số</th>
-          <th>Số lượng đề nghị</th>
+          <th>Đơn vị</th>
+          <th>SL đề nghị</th>
+          <th>Số lượng duyệt</th>
           <th>Ngày đề nghị</th>
-          <th>Tình trạng (Kho công ty)</th>
+          <th>Tình trạng (Kho CT)</th>
           <th>Ngày nhập kho</th>
-          <th>Xác nhận (Nhận về Xưởng)</th>
+          <th>Xác nhận (Xưởng)</th>
+          ${editable ? '<th>Thao tác</th>' : ''}
         </tr>
       </thead>
       <tbody>
-        ${filtered.length ? filtered.map(m => `
+        ${filtered.length ? filtered.map(m => {
+          const appCell = m.approvedQty
+            ? `<span class="pill" style="--c:#0284c7" title="Số lượng Phòng Kỹ thuật đã duyệt mua">✓ ${esc(m.approvedQty)}</span>`
+            : (editable
+              ? `<button class="btn sm" style="border-style:dashed;color:#38bdf8" onclick="openMaterialModal(${m._sheetRow}, true)">＋ Duyệt SL</button>`
+              : '<span class="muted small">Chưa duyệt</span>');
+          return `
           <tr>
             <td class="nowrap">${esc(m.stt)}</td>
             <td><b>${esc(m.item)}</b></td>
             <td>${esc(m.spec || '—')}</td>
+            <td class="nowrap">${esc(m.unit || '—')}</td>
             <td class="nowrap"><b>${esc(m.qty)}</b></td>
+            <td class="nowrap">${appCell}</td>
             <td class="nowrap">${m.dateD ? fmtDate(m.dateD) : esc(m.date || '—')}</td>
             <td class="nowrap">
               <span class="pill" style="--c:${m.inWarehouse ? 'var(--green)' : '#ea580c'}">
@@ -584,14 +629,17 @@ const RequestsView = {
                 ${m.inWorkshop ? '🏭 Đã nhận về Xưởng' : '⏳ ' + esc(m.workshopLabel)}
               </span>
             </td>
-          </tr>
-        `).join('') : `<tr><td colspan="8" class="empty">Không có vật tư nào ở mục "${modeTxt}".</td></tr>`}
+            ${editable ? `<td class="nowrap"><button class="btn sm" onclick="openMaterialModal(${m._sheetRow})">✏️ Cập nhật</button></td>` : ''}
+          </tr>`;
+        }).join('') : `<tr><td colspan="${editable ? 11 : 10}" class="empty">Không có vật tư nào ở mục "${modeTxt}".</td></tr>`}
       </tbody>
     `;
   },
 
   renderRepairTable() {
     const list = App.model.repairs.filter(r => this.mode === 'open' ? !r.done : r.done);
+    const editable = canEditOps();
+    const assignable = canAssignTech();
     $('#repairTable').innerHTML = `
       <thead>
         <tr>
@@ -605,6 +653,7 @@ const RequestsView = {
           <th>Thời hạn</th>
           <th>Ngày hoàn thành</th>
           <th>Ghi chú</th>
+          ${editable ? '<th>Thao tác</th>' : ''}
         </tr>
       </thead>
       <tbody>
@@ -613,15 +662,16 @@ const RequestsView = {
             <td class="nowrap"><a class="link" onclick="openDevice('${esc(r.code)}')"><b>${esc(r.code)}</b></a></td>
             <td><b>${esc(r.name)}</b></td>
             <td>${esc(r.task)}</td>
-            <td>${esc(r.owner || '—')}</td>
+            <td>${r.owner ? `<b>${esc(r.owner)}</b>` : (assignable ? `<button class="btn sm" onclick="openRepairModal(${r._sheetRow})">👤 Phân công</button>` : '<span class="muted">—</span>')}</td>
             <td class="wrap small">${esc(r.content || '—')}</td>
             <td class="wrap small">${progressBar(r.pct, r.done ? 'var(--green)' : 'var(--maint)')}<div class="small muted">${esc(r.progress || '')}</div></td>
             <td class="nowrap">${esc(r.start || '—')}</td>
             <td class="nowrap">${esc(r.due || '—')}${!r.done && r.daysLeft != null ? '<br>' + daysText(r.daysLeft) : ''}</td>
             <td class="nowrap">${r.done ? `<span class="pill" style="--c:var(--green)">✓ ${esc(r.doneDate || 'Đã xong')}</span>` : '<span class="pill" style="--c:#ea580c">Chưa hoàn thành</span>'}</td>
             <td class="wrap small">${esc(r.note || '—')}</td>
+            ${editable ? `<td class="nowrap"><button class="btn sm" onclick="openRepairModal(${r._sheetRow})">✏️ Cập nhật</button></td>` : ''}
           </tr>
-        `).join('') : `<tr><td colspan="10" class="empty">Không có hạng mục SC-BD nào ở mục "${this.mode === 'open' ? 'Đang xử lý' : 'Đã hoàn thành'}".</td></tr>`}
+        `).join('') : `<tr><td colspan="${editable ? 11 : 10}" class="empty">Không có hạng mục SC-BD nào ở mục "${this.mode === 'open' ? 'Đang xử lý' : 'Đã hoàn thành'}".</td></tr>`}
       </tbody>
     `;
   },
@@ -639,15 +689,327 @@ const RequestsView = {
 
   exportMaterialCSV() {
     const rows = [
-      ['STT', 'Tên Vật Tư', 'Quy cách', 'Số lượng đề nghị', 'Ngày đề nghị', 'Tình Trạng (Kho)', 'Ngày nhập kho', 'Xác nhận (Xưởng)'],
+      ['STT', 'Tên Vật Tư', 'Quy cách', 'Đơn vị', 'Số lượng đề nghị', 'Số lượng duyệt', 'Ngày đề nghị', 'Tình Trạng (Kho)', 'Ngày nhập kho', 'Xác nhận (Xưởng)'],
       ...(App.model.materials || []).map(m => [
-        m.stt, m.item, m.spec, m.qty, m.dateD ? fmtDate(m.dateD) : m.date,
+        m.stt, m.item, m.spec, m.unit, m.qty, m.approvedQty, m.dateD ? fmtDate(m.dateD) : m.date,
         m.warehouseLabel, m.warehouseDateD ? fmtDate(m.warehouseDateD) : m.warehouseDate, m.workshopLabel
       ])
     ];
     downloadFile(`vat_tu_de_nghi_${isoDate(new Date())}.csv`, toCSV(rows), 'text/csv');
   }
 };
+
+/* ---------------------------------------------------------------------
+ *  MODALS TẠO MỚI & CẬP NHẬT TRỰC TIẾP CHO TAB PHIẾU ĐỀ NGHỊ
+ * --------------------------------------------------------------------- */
+function suggestRequestCode(kind) {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yy = String(now.getFullYear()).slice(-2);
+  const prefix = /mua/i.test(kind || '') ? 'PMH' : 'PSC';
+  const base = `${prefix}${dd}${mm}${yy}`;
+  const existing = (App.model.requests || []).filter(q => String(q.id || '').toUpperCase().startsWith(base)).length;
+  return base + String(existing + 1);
+}
+
+function openRequestModal(sheetRow, focusAssign) {
+  if (!canEditOps()) { toast('Tài khoản chỉ có quyền xem.', '#dc2626'); return; }
+  const q = sheetRow ? App.model.requests.find(x => x._sheetRow === sheetRow) : null;
+  const isNew = !q;
+  const assignable = canAssignTech();
+  const today = isoDate(new Date());
+  const staff = getTechStaffList();
+  const devs = (App.model.devices || []).filter(d => d.code);
+  const workshops = [...new Set(['BỘT GIẶT', 'CTR LỎNG', 'SỬA CHỮA CHUNG', 'VĂN PHÒNG', ...(App.model.requests || []).map(x => x.workshop).filter(Boolean)])];
+
+  const html = `
+    <h2>${isNew ? '＋ Tạo phiếu sửa chữa / đề nghị mới' : `✏️ Cập nhật phiếu: ${esc(q.id || q.item)}`}</h2>
+    <p class="muted small" style="margin-top:-6px;margin-bottom:12px">
+      Dữ liệu sau khi lưu sẽ <b>tự động cập nhật trực tiếp vào Google Sheet "Theo dõi đề xuất"</b>.
+      ${!assignable ? '<br>🔒 <i>Mục "Người tiếp nhận" chỉ dành cho <b>Trưởng phòng Kỹ thuật</b> phân công.</i>' : ''}
+    </p>
+    <form id="reqEditForm" onsubmit="submitRequestForm(event, ${q ? q._sheetRow : 'null'})">
+      <div class="form-grid">
+        <label>Nội dung đề xuất
+          <select class="input sm" id="rqKind" onchange="onReqKindChange(this.value, ${isNew})">
+            <option value="Sửa chữa" ${(!q || !/mua/i.test(q.kind)) ? 'selected' : ''}>Sửa chữa (PSC)</option>
+            <option value="Mua mới" ${(q && /mua/i.test(q.kind)) ? 'selected' : ''}>Mua mới / Mua vật tư (PMH)</option>
+          </select>
+        </label>
+        <label>Mã phiếu
+          <input class="input sm" id="rqId" value="${esc(q ? q.id : suggestRequestCode('Sửa chữa'))}" placeholder="VD: PSC0412261">
+        </label>
+        <label class="full">Tên vật tư / Hạng mục sửa chữa *
+          <input class="input sm" id="rqItem" value="${esc(q ? q.item : '')}" placeholder="VD: Hộp indate, Bơm hương, Motor băng tải..." required>
+        </label>
+        <label>Mã thiết bị (nếu có)
+          <input class="input sm" id="rqCode" list="dlDevices" value="${esc(q ? q.code : '')}" placeholder="Chọn hoặc gõ mã TB (VD: TĐ-50-01)">
+          <datalist id="dlDevices">${devs.map(d => `<option value="${esc(d.code)}">${esc(d.name)} (${esc(d.area)})</option>`).join('')}</datalist>
+        </label>
+        <label>Xưởng / Bộ phận đề nghị
+          <input class="input sm" id="rqWs" list="dlWorkshops" value="${esc(q ? q.workshop : 'BỘT GIẶT')}" required>
+          <datalist id="dlWorkshops">${workshops.map(w => `<option value="${esc(w)}"></option>`).join('')}</datalist>
+        </label>
+        <label>Ngày tiếp nhận
+          <input class="input sm" type="date" id="rqDate" value="${q && q.dateD ? isoDate(q.dateD) : today}" required>
+        </label>
+        <label>Tình trạng
+          <select class="input sm" id="rqStatus" onchange="if(this.value==='Đã hoàn thành' && !$('#rqDoneDate').value) $('#rqDoneDate').value='${today}'">
+            <option value="Chưa hoàn thành" ${(!q || !q.done) ? 'selected' : ''}>⏳ Chưa hoàn thành</option>
+            <option value="Đã hoàn thành" ${(q && q.done) ? 'selected' : ''}>✅ Đã hoàn thành</option>
+          </select>
+        </label>
+
+        <label style="${assignable ? 'color:#38bdf8' : ''}">
+          👤 Người tiếp nhận ${assignable ? '(Trưởng phòng KT phân công)' : '(Chỉ TP.KT phân công)'}
+          <input class="input sm" id="rqRecv" list="dlTechStaff" value="${esc(q ? q.receiver : '')}" placeholder="${assignable ? 'Chọn / nhập NV Kỹ thuật tiếp nhận...' : 'Chờ Trưởng phòng KT phân công'}" ${assignable ? '' : 'disabled'}>
+          <datalist id="dlTechStaff">${staff.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+        </label>
+        <label>Chức vụ người tiếp nhận
+          <input class="input sm" id="rqPos" value="${esc(q ? q.position : (assignable ? 'N/Viên P.Kỹ Thuật' : ''))}" placeholder="N/Viên P.Kỹ Thuật" ${assignable ? '' : 'disabled'}>
+        </label>
+
+        <label>Ngày nhận / Ngày hoàn thành (nếu đã xong)
+          <input class="input sm" type="date" id="rqDoneDate" value="${q && q.doneD ? isoDate(q.doneD) : ''}">
+        </label>
+        <label class="full">Tiến độ – Nguyên nhân (diễn giải tình trạng xử lý / lý do chưa hoàn thành)
+          <textarea class="input sm" id="rqReason" placeholder="VD: Đang chờ báo giá, Đã gửi đi sửa chữa, Đang chờ mua vật tư, Đã mua xong/Đã lắp...">${esc(q ? q.reasonText : '')}</textarea>
+        </label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button type="button" class="btn sm" onclick="closeModal()">Huỷ</button>
+        <button type="submit" class="btn sm primary">💾 Lưu vào Google Sheet</button>
+      </div>
+    </form>
+  `;
+  openModal(html);
+  if (focusAssign && assignable && $('#rqRecv')) $('#rqRecv').focus();
+}
+
+function onReqKindChange(val, isNew) {
+  if (!isNew) return;
+  const cur = ($('#rqId').value || '').trim();
+  if (!cur || /^(PSC|PMH)\d{7,}$/i.test(cur)) $('#rqId').value = suggestRequestCode(val);
+}
+
+async function submitRequestForm(e, sheetRow) {
+  e.preventDefault();
+  const payload = {
+    _sheetRow: sheetRow || null,
+    id: $('#rqId').value.trim(),
+    item: $('#rqItem').value.trim(),
+    code: $('#rqCode').value.trim(),
+    workshop: $('#rqWs').value.trim(),
+    kind: $('#rqKind').value,
+    date: $('#rqDate').value,
+    statusText: $('#rqStatus').value,
+    reason: $('#rqReason').value.trim(),
+    doneDate: $('#rqDoneDate').value
+  };
+  if (canAssignTech()) {
+    payload.receiver = $('#rqRecv').value.trim();
+    payload.position = $('#rqPos').value.trim();
+  }
+  loading(true);
+  try {
+    const res = await api('apiSaveRequest', App.token, payload);
+    if (res && res.ok) {
+      if (res.requests) App.raw.requests = res.requests;
+      App.rebuild();
+      closeModal();
+      toast(`✅ Đã lưu phiếu <b>${esc(payload.id || payload.item)}</b> vào Google Sheet!`, '#16a34a');
+    }
+  } catch (err) {
+    handleErr(err);
+  } finally {
+    loading(false);
+  }
+}
+
+function openMaterialModal(sheetRow, focusApprove) {
+  if (!canEditOps()) { toast('Tài khoản chỉ có quyền xem.', '#dc2626'); return; }
+  const m = sheetRow ? (App.model.materials || []).find(x => x._sheetRow === sheetRow) : null;
+  const isNew = !m;
+  const today = isoDate(new Date());
+
+  const html = `
+    <h2>${isNew ? '＋ Thêm đề nghị mua vật tư dự phòng / sửa chữa' : `✏️ Cập nhật vật tư: ${esc(m.item)}`}</h2>
+    <p class="muted small" style="margin-top:-6px;margin-bottom:12px">
+      Tự động lưu vào Google Sheet <b>"Theo dõi vật tư đề nghị"</b> (gồm cột <b>Số lượng duyệt</b> của Phòng Kỹ thuật, tình trạng nhập kho &amp; xác nhận về xưởng).
+    </p>
+    <form id="matEditForm" onsubmit="submitMaterialForm(event, ${m ? m._sheetRow : 'null'})">
+      <div class="form-grid">
+        <label class="full">Loại vật tư / Tên vật tư *
+          <input class="input sm" id="mtItem" value="${esc(m ? m.item : '')}" placeholder="VD: Vòng bi 6203, Xilanh khí nén AirTac..." required>
+        </label>
+        <label>Quy cách / Thông số
+          <input class="input sm" id="mtSpec" value="${esc(m ? m.spec : '')}" placeholder="VD: Ø8x100mm, 220V, 150W">
+        </label>
+        <label>Đơn vị tính
+          <input class="input sm" id="mtUnit" list="dlUnits" value="${esc(m ? m.unit : 'Cái')}" placeholder="Cái, Bộ, Mét, Lít...">
+          <datalist id="dlUnits"><option value="Cái"></option><option value="Bộ"></option><option value="Mét"></option><option value="Lít"></option><option value="Kg"></option><option value="Cuộn"></option><option value="Hộp"></option><option value="Sợi"></option></datalist>
+        </label>
+        <label>Số lượng đề nghị *
+          <input class="input sm" id="mtQty" value="${esc(m ? m.qty : '')}" placeholder="VD: 10" required>
+        </label>
+        <label style="color:#38bdf8">✅ Số lượng duyệt (Phòng Kỹ thuật duyệt mua)
+          <input class="input sm" style="border-color:#38bdf8" id="mtApprovedQty" value="${esc(m ? m.approvedQty : '')}" placeholder="Nhập SL được duyệt mua...">
+        </label>
+        <label>Ngày đề nghị
+          <input class="input sm" type="date" id="mtDate" value="${m && m.dateD ? isoDate(m.dateD) : today}" required>
+        </label>
+        <label>Tình trạng nhập Kho Công Ty
+          <select class="input sm" id="mtWhStatus" onchange="if(this.value.includes('Đã nhập') && !$('#mtWhDate').value) $('#mtWhDate').value='${today}'">
+            <option value="Chưa về" ${(!m || !m.inWarehouse) ? 'selected' : ''}>⏳ Chưa về (Chưa nhập kho)</option>
+            <option value="Đã nhập kho Công Ty" ${(m && m.inWarehouse) ? 'selected' : ''}>✅ Đã nhập kho Công Ty</option>
+          </select>
+        </label>
+        <label>Ngày nhập kho (nếu đã về kho CT)
+          <input class="input sm" type="date" id="mtWhDate" value="${m && m.warehouseDateD ? isoDate(m.warehouseDateD) : ''}">
+        </label>
+        <label>Xác nhận nhận về Xưởng
+          <select class="input sm" id="mtConfirm">
+            <option value="Chưa nhận về xưởng" ${(!m || !m.inWorkshop) ? 'selected' : ''}>⏳ Chưa nhận về xưởng</option>
+            <option value="Đã nhận về xưởng" ${(m && m.inWorkshop) ? 'selected' : ''}>🏭 Đã nhận về xưởng</option>
+          </select>
+        </label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button type="button" class="btn sm" onclick="closeModal()">Huỷ</button>
+        <button type="submit" class="btn sm primary">💾 Lưu vào Google Sheet</button>
+      </div>
+    </form>
+  `;
+  openModal(html);
+  if (focusApprove && $('#mtApprovedQty')) $('#mtApprovedQty').focus();
+}
+
+async function submitMaterialForm(e, sheetRow) {
+  e.preventDefault();
+  const payload = {
+    _sheetRow: sheetRow || null,
+    item: $('#mtItem').value.trim(),
+    spec: $('#mtSpec').value.trim(),
+    unit: $('#mtUnit').value.trim(),
+    qty: $('#mtQty').value.trim(),
+    approvedQty: $('#mtApprovedQty').value.trim(),
+    date: $('#mtDate').value,
+    warehouseStatus: $('#mtWhStatus').value,
+    warehouseDate: $('#mtWhDate').value,
+    workshopConfirm: $('#mtConfirm').value
+  };
+  loading(true);
+  try {
+    const res = await api('apiSaveMaterial', App.token, payload);
+    if (res && res.ok) {
+      if (res.materials) App.raw.materials = res.materials;
+      App.rebuild();
+      closeModal();
+      toast(`✅ Đã lưu vật tư <b>${esc(payload.item)}</b> vào Google Sheet!`, '#16a34a');
+    }
+  } catch (err) {
+    handleErr(err);
+  } finally {
+    loading(false);
+  }
+}
+
+function openRepairModal(sheetRow) {
+  if (!canEditOps()) { toast('Tài khoản chỉ có quyền xem.', '#dc2626'); return; }
+  const r = sheetRow ? (App.model.repairs || []).find(x => x._sheetRow === sheetRow) : null;
+  const isNew = !r;
+  const assignable = canAssignTech();
+  const today = isoDate(new Date());
+  const devs = (App.model.devices || []).filter(d => d.code);
+  const staff = getTechStaffList();
+
+  const html = `
+    <h2>${isNew ? '＋ Thêm hạng mục Sửa chữa – Bảo dưỡng (SC-BD)' : `✏️ Cập nhật SC-BD: ${esc(r.code)} – ${esc(r.name)}`}</h2>
+    <p class="muted small" style="margin-top:-6px;margin-bottom:12px">
+      Tự động lưu vào Google Sheet <b>"Theo dõi SC-BD"</b>. Khi điền <b>Ngày hoàn thành</b>, thiết bị sẽ tự động chuyển sang mục Đã hoàn thành.
+    </p>
+    <form id="repEditForm" onsubmit="submitRepairForm(event, ${r ? r._sheetRow : 'null'})">
+      <div class="form-grid">
+        <label>Mã thiết bị *
+          <input class="input sm" id="rpCode" list="dlRpDevs" value="${esc(r ? r.code : '')}" oninput="onRepairCodeChange(this.value)" required>
+          <datalist id="dlRpDevs">${devs.map(d => `<option value="${esc(d.code)}">${esc(d.name)}</option>`).join('')}</datalist>
+        </label>
+        <label>Tên thiết bị *
+          <input class="input sm" id="rpName" value="${esc(r ? r.name : '')}" required>
+        </label>
+        <label class="full">Hạng mục bảo trì / sửa chữa *
+          <input class="input sm" id="rpTask" value="${esc(r ? r.task : '')}" placeholder="VD: Bảo trì định kỳ, thay vòng bi, khắc phục sự cố..." required>
+        </label>
+        <label style="${assignable ? 'color:#38bdf8' : ''}">
+          👤 Người phụ trách ${assignable ? '(TP.KT phân công)' : '(Chỉ TP.KT phân công)'}
+          <input class="input sm" id="rpOwner" list="dlRpStaff" value="${esc(r ? r.owner : '')}" ${assignable ? '' : 'disabled'}>
+          <datalist id="dlRpStaff">${staff.map(s => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+        </label>
+        <label>Ngày thực hiện
+          <input class="input sm" type="date" id="rpStart" value="${r && r.startD ? isoDate(r.startD) : today}">
+        </label>
+        <label>Thời hạn hoàn thành
+          <input class="input sm" type="date" id="rpDue" value="${r && r.dueD ? isoDate(r.dueD) : ''}">
+        </label>
+        <label style="color:var(--green)">✅ Ngày hoàn thành (điền khi xong)
+          <input class="input sm" type="date" id="rpDone" value="${r && r.doneD ? isoDate(r.doneD) : ''}">
+        </label>
+        <label class="full">Nội dung thực hiện
+          <textarea class="input sm" id="rpContent" placeholder="Chi tiết hạng mục sửa chữa, vật tư cần thay thế...">${esc(r ? r.content : '')}</textarea>
+        </label>
+        <label class="full">Tiến độ bảo trì
+          <input class="input sm" id="rpProgress" value="${esc(r ? r.progress : '')}" placeholder="VD: Đang chờ vật tư, Đang lắp ráp...">
+        </label>
+        <label class="full">Ghi chú / Đánh giá
+          <input class="input sm" id="rpNote" value="${esc(r ? r.note : '')}" placeholder="VD: Đã chạy thử không tải / có tải ổn định">
+        </label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button type="button" class="btn sm" onclick="closeModal()">Huỷ</button>
+        <button type="submit" class="btn sm primary">💾 Lưu vào Google Sheet</button>
+      </div>
+    </form>
+  `;
+  openModal(html);
+}
+
+function onRepairCodeChange(code) {
+  const d = App.model.findDev(code);
+  if (d && $('#rpName')) $('#rpName').value = d.name;
+}
+
+async function submitRepairForm(e, sheetRow) {
+  e.preventDefault();
+  const payload = {
+    _sheetRow: sheetRow || null,
+    code: $('#rpCode').value.trim(),
+    name: $('#rpName').value.trim(),
+    task: $('#rpTask').value.trim(),
+    content: $('#rpContent').value.trim(),
+    progress: $('#rpProgress').value.trim(),
+    start: $('#rpStart').value,
+    due: $('#rpDue').value,
+    doneDate: $('#rpDone').value,
+    note: $('#rpNote').value.trim()
+  };
+  if (canAssignTech()) payload.owner = $('#rpOwner').value.trim();
+
+  loading(true);
+  try {
+    const res = await api('apiSaveRepair', App.token, payload);
+    if (res && res.ok) {
+      if (res.repairs) App.raw.repairs = res.repairs;
+      App.rebuild();
+      closeModal();
+      toast(`✅ Đã lưu hạng mục SC-BD <b>${esc(payload.code)}</b> vào Google Sheet!`, '#16a34a');
+    }
+  } catch (err) {
+    handleErr(err);
+  } finally {
+    loading(false);
+  }
+}
 
 /* ---------------------------------------------------------------------
  *  ANALYSIS VIEW (TAB PHÂN TÍCH & ĐÁNH GIÁ)
@@ -1302,7 +1664,8 @@ async function openUsersManagerModal() {
 function renderUsersManagerModal(users) {
   const roleBadge = r => {
     if (r === 'admin') return `<span class="pill" style="--c:#dc2626">🔑 Quản trị (Toàn quyền)</span>`;
-    if (r === 'editor') return `<span class="pill" style="--c:#2563eb">🔧 Thao tác &amp; Cập nhật SC-BD</span>`;
+    if (r === 'lead_tech') return `<span class="pill" style="--c:#7c3aed">👔 Trưởng phòng Kỹ thuật</span>`;
+    if (r === 'editor') return `<span class="pill" style="--c:#2563eb">🔧 NV Kỹ thuật Xí nghiệp</span>`;
     return `<span class="pill" style="--c:#64748b">👁️ Chỉ xem (Theo dõi)</span>`;
   };
   const html = `
@@ -1336,8 +1699,9 @@ function renderUsersManagerModal(users) {
           <label>Cấp quyền trên App
             <select class="input sm" id="uRole">
               <option value="viewer">👁️ Chỉ xem – Theo dõi số liệu, sơ đồ, cảnh báo (Không được sửa)</option>
-              <option value="editor">🔧 Được thao tác – Báo hư, ghi nhận Bảo dưỡng / Sửa chữa trên App</option>
-              <option value="admin">🔑 Quản trị viên – Toàn quyền (Chỉnh sửa sơ đồ + Phân quyền Email)</option>
+              <option value="editor">🔧 NV Kỹ thuật Xí nghiệp – Tạo phiếu mới, cập nhật SC-BD, đề nghị &amp; vật tư mua về</option>
+              <option value="lead_tech">👔 Trưởng phòng Kỹ thuật – Phân công Người tiếp nhận + Duyệt SL + Toàn quyền KT</option>
+              <option value="admin">🔑 Quản trị viên – Toàn quyền (Chỉnh sửa sơ đồ + Phân quyền Email + Nghiệp vụ)</option>
             </select>
           </label>
           <label>Mật khẩu đăng nhập (để trống nếu chỉ sửa tên/quyền)
