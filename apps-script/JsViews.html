@@ -89,6 +89,27 @@ const App = {
 
     this.loadData();
     this.startSync();
+
+    // Gợi ý đổi mật khẩu khi đăng nhập lần đầu (tài khoản mới được cấp hoặc vừa đặt lại mật khẩu)
+    this.updatePwBanner();
+    if (this.user && this.user.mustChangePw && !this._pwPrompted) {
+      this._pwPrompted = true;
+      setTimeout(() => openPasswordModal(true), 600);
+    }
+  },
+
+  updatePwBanner() {
+    const bar = $('#errorBar');
+    if (!bar) return;
+    if (this.user && this.user.mustChangePw) {
+      bar.style.background = '#1e3a8a';
+      bar.style.color = '#e0f2fe';
+      bar.innerHTML = `🔑 <b>Gợi ý bảo mật:</b> Bạn đang dùng mật khẩu mặc định được cấp lần đầu. Hãy đổi sang mật khẩu riêng của bạn! <button class="btn sm primary" style="margin-left:10px" onclick="openPasswordModal(true)">Đổi mật khẩu ngay</button>`;
+      bar.classList.remove('hidden');
+    } else if (bar.innerHTML.includes('Gợi ý bảo mật')) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+    }
   },
 
   async loadData() {
@@ -1768,7 +1789,7 @@ function renderUsersManagerModal(users) {
                 <td>${esc(u.department || '—')}</td>
                 <td>${esc(u.position || '—')}</td>
                 <td>${roleBadge(u.role)}</td>
-                <td>${u.active ? '<span style="color:var(--green)">● Đang hoạt động</span>' : '<span style="color:var(--bad)">● Đã khoá</span>'}</td>
+                <td>${u.active ? '<span style="color:var(--green)">● Đang hoạt động</span>' : '<span style="color:var(--bad)">● Đã khoá</span>'}${u.mustChangePw ? '<br><small style="color:#fbbf24">🔑 Chưa đổi MK lần đầu</small>' : ''}</td>
                 <td class="nowrap">
                   <button class="btn sm" onclick="fillUserForm('${esc(u.email)}','${esc(u.name || '')}','${esc(u.department || '')}','${esc(u.position || '')}','${esc(u.role)}')">✏️ Sửa</button>
                   ${u.email !== (App.user && App.user.email) ? `<button class="btn sm danger" onclick="deleteUserAccount('${esc(u.email)}')">Xoá</button>` : ''}
@@ -1834,23 +1855,32 @@ async function deleteUserAccount(email) {
 /* ---------------------------------------------------------------------
  *  MODAL ĐỔI MẬT KHẨU & CÀI ĐẶT
  * --------------------------------------------------------------------- */
-function openPasswordModal() {
+function openPasswordModal(isFirstLogin) {
   const html = `
-    <h2>🔑 Đổi mật khẩu đăng nhập</h2>
+    <h2>🔑 ${isFirstLogin ? 'Đổi mật khẩu lần đầu đăng nhập' : 'Đổi mật khẩu đăng nhập'}</h2>
+    ${isFirstLogin ? `
+      <div style="background:#1e3a8a55;border:1px solid #38bdf8;border-radius:10px;padding:10px 12px;margin-bottom:14px;font-size:13px;line-height:1.55;color:#e0f2fe">
+        👋 <b>Chào mừng ${esc(App.user && (App.user.name || App.user.email))}!</b><br>
+        Bạn vừa đăng nhập bằng mật khẩu ban đầu do Quản trị viên cấp. Để bảo mật tài khoản, bạn nên <b>đổi sang mật khẩu riêng</b> của mình ngay bây giờ (bạn vẫn có thể bấm <i>"Để sau"</i> và đổi lại bất kỳ lúc nào ở góc trên phải).
+      </div>
+    ` : `
+      <p class="muted small" style="margin-top:-6px;margin-bottom:12px">Mọi tài khoản đều có quyền tự thay đổi mật khẩu riêng bất cứ lúc nào.</p>
+    `}
     <form id="pwForm" onsubmit="submitChangePassword(event)">
       <div class="form-grid" style="grid-template-columns:1fr">
-        <label>Mật khẩu hiện tại<input class="input" type="password" id="oldPw" required></label>
-        <label>Mật khẩu mới (ít nhất 6 ký tự)<input class="input" type="password" id="newPw" required minlength="6"></label>
-        <label>Xác nhận mật khẩu mới<input class="input" type="password" id="cfmPw" required minlength="6"></label>
+        <label>Mật khẩu hiện tại<input class="input" type="password" id="oldPw" required autocomplete="current-password"></label>
+        <label>Mật khẩu mới (ít nhất 6 ký tự, khác mật khẩu cũ)<input class="input" type="password" id="newPw" required minlength="6" autocomplete="new-password"></label>
+        <label>Xác nhận mật khẩu mới<input class="input" type="password" id="cfmPw" required minlength="6" autocomplete="new-password"></label>
       </div>
       <div id="pwErr" class="form-error" style="margin-top:8px"></div>
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
-        <button type="button" class="btn" onclick="closeModal()">Huỷ</button>
-        <button type="submit" class="btn primary">Đổi mật khẩu</button>
+        <button type="button" class="btn" onclick="closeModal()">${isFirstLogin ? 'Để sau' : 'Huỷ'}</button>
+        <button type="submit" class="btn primary">🔑 Đổi mật khẩu</button>
       </div>
     </form>
   `;
   openModal(html);
+  setTimeout(() => { if ($('#oldPw')) $('#oldPw').focus(); }, 50);
 }
 
 async function submitChangePassword(e) {
@@ -1864,11 +1894,17 @@ async function submitChangePassword(e) {
     errEl.textContent = 'Mật khẩu xác nhận không khớp.';
     return;
   }
+  if (newPw === oldPw) {
+    errEl.textContent = 'Mật khẩu mới phải khác mật khẩu hiện tại.';
+    return;
+  }
   loading(true);
   try {
     await api('apiChangePassword', App.token, oldPw, newPw);
+    if (App.user) App.user.mustChangePw = false;
+    App.updatePwBanner();
     closeModal();
-    toast('✅ Đã đổi mật khẩu thành công', '#16a34a');
+    toast('✅ Đã đổi mật khẩu thành công!', '#16a34a');
   } catch (err) {
     errEl.textContent = err.message || 'Lỗi đổi mật khẩu';
   } finally {

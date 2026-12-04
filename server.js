@@ -234,19 +234,19 @@ const server = http.createServer(async (req, res) => {
           const u = getUsersList().find(x => x.email.toLowerCase() === (email||'').trim().toLowerCase());
           if (!u || u.password !== password) throw new Error('Email không được cấp quyền truy cập hoặc mật khẩu không đúng.');
           if (u.active === false) throw new Error('Tài khoản này đã bị tạm khoá quyền truy cập.');
-          result = { token: 'mock-token-' + u.email, user: { email: u.email, name: u.name, role: u.role, department: u.department || '', position: u.position || '' } };
+          result = { token: 'mock-token-' + u.email, user: { email: u.email, name: u.name, role: u.role, department: u.department || '', position: u.position || '', mustChangePw: !!u.mustChangePw } };
         } else if (action === 'apiMe') {
           const [token] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
           const u = getUsersList().find(x => x.email.toLowerCase() === email && x.active !== false);
           if (!u) throw new Error('SESSION_EXPIRED');
-          result = { email: u.email, name: u.name, role: u.role, department: u.department || '', position: u.position || '' };
+          result = { email: u.email, name: u.name, role: u.role, department: u.department || '', position: u.position || '', mustChangePw: !!u.mustChangePw };
         } else if (action === 'apiGetUsers') {
           const [token] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
           const admin = getUsersList().find(x => x.email.toLowerCase() === email);
           if (!admin || admin.role !== 'admin') throw new Error('Chỉ Quản trị viên mới được xem danh sách phân quyền.');
-          result = getUsersList().map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false, department: u.department || '', position: u.position || '' }));
+          result = getUsersList().map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false, department: u.department || '', position: u.position || '', mustChangePw: !!u.mustChangePw }));
         } else if (action === 'apiSaveUser') {
           const [token, uIn] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
@@ -262,7 +262,10 @@ const server = http.createServer(async (req, res) => {
             existing.department = String(uIn.department || '').trim();
             existing.position = String(uIn.position || '').trim();
             existing.active = uIn.active !== false;
-            if (uIn.password) existing.password = String(uIn.password);
+            if (uIn.password) {
+              existing.password = String(uIn.password);
+              if (targetEmail !== email) existing.mustChangePw = true;
+            }
           } else {
             if (!uIn.password) throw new Error('Vui lòng đặt mật khẩu cho Email mới.');
             list.push({
@@ -272,12 +275,13 @@ const server = http.createServer(async (req, res) => {
               role: uIn.role || 'viewer',
               department: String(uIn.department || '').trim(),
               position: String(uIn.position || '').trim(),
-              active: uIn.active !== false
+              active: uIn.active !== false,
+              mustChangePw: true
             });
           }
           localStore.users = list;
           saveLocalStore();
-          result = list.map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false, department: u.department || '', position: u.position || '' }));
+          result = list.map(u => ({ email: u.email, name: u.name, role: u.role, active: u.active !== false, department: u.department || '', position: u.position || '', mustChangePw: !!u.mustChangePw }));
         } else if (action === 'apiDeleteUser') {
           const [token, targetEmail] = args;
           const email = (token||'').replace('mock-token-', '').toLowerCase();
@@ -364,6 +368,7 @@ const server = http.createServer(async (req, res) => {
           if (!u) throw new Error('SESSION_EXPIRED');
           if (u.password !== oldPw) throw new Error('Mật khẩu hiện tại không đúng.');
           u.password = String(newPw);
+          u.mustChangePw = false;
           localStore.users = list;
           saveLocalStore();
           result = true;

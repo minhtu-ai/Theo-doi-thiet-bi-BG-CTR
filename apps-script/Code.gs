@@ -38,7 +38,7 @@ const HISTORY_HEADERS = [
 ];
 const USER_HEADERS = [
   'Email', 'Mật khẩu', 'Họ tên', 'Quyền (admin/lead_tech/editor/pkt_tech/viewer)',
-  'Kích hoạt (TRUE/FALSE)', 'Bộ phận', 'Chức vụ'
+  'Kích hoạt (TRUE/FALSE)', 'Bộ phận', 'Chức vụ', 'Đổi MK lần đầu'
 ];
 
 /* ------------------------------------------------------------------------ */
@@ -167,7 +167,8 @@ function apiLogin(email, password) {
       name: String(row[2] || email),
       role: normRole_(row[3]),
       department: String(row[5] || '').trim(),
-      position: String(row[6] || '').trim()
+      position: String(row[6] || '').trim(),
+      mustChangePw: row[7] === true || String(row[7] || '').toUpperCase() === 'TRUE'
     };
     const token = signToken_(user);
     cache.put('sess_' + token.slice(-32), JSON.stringify(user), CONFIG.SESSION_HOURS * 3600);
@@ -192,13 +193,19 @@ function apiMe(token) {
 
 function apiChangePassword(token, oldPw, newPw) {
   const user = requireUser_(token);
-  if (!newPw || String(newPw).length < 6) throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+  oldPw = String(oldPw || '');
+  newPw = String(newPw || '');
+  if (newPw.length < 6) throw new Error('Mật khẩu mới phải có ít nhất 6 ký tự.');
+  if (newPw === oldPw) throw new Error('Mật khẩu mới phải khác mật khẩu hiện tại.');
   const sh = getUsersSheet_();
+  ensureUserExtraCols_(sh);
   const values = sh.getDataRange().getValues();
   for (let r = 1; r < values.length; r++) {
     if (String(values[r][0]).trim().toLowerCase() === user.email) {
-      if (!checkPassword_(String(oldPw || ''), String(values[r][1]))) throw new Error('Mật khẩu hiện tại không đúng.');
-      sh.getRange(r + 1, 2).setValue(hashPassword_(String(newPw)));
+      if (!checkPassword_(oldPw, String(values[r][1]))) throw new Error('Mật khẩu hiện tại không đúng.');
+      sh.getRange(r + 1, 2).setValue(hashPassword_(newPw));
+      sh.getRange(r + 1, 8).setValue(false); // Đánh dấu đã đổi mật khẩu lần đầu
+      CacheService.getScriptCache().remove('ucheck_' + user.email);
       return true;
     }
   }
@@ -489,6 +496,9 @@ function ensureUserExtraCols_(sh) {
   if (sh.getLastColumn() < 7 || !String(sh.getRange(1, 7).getValue() || '').trim()) {
     sh.getRange(1, 7).setValue('Chức vụ').setFontWeight('bold').setBackground('#dbeafe');
   }
+  if (sh.getLastColumn() < 8 || !String(sh.getRange(1, 8).getValue() || '').trim()) {
+    sh.getRange(1, 8).setValue('Đổi MK lần đầu').setFontWeight('bold').setBackground('#dbeafe');
+  }
 }
 
 /** Quản lý danh sách người dùng và phân quyền trực tiếp trên App (chỉ Admin) */
@@ -508,7 +518,8 @@ function apiGetUsers(token) {
       role: normRole_(row[3]),
       active: String(row[4]).toUpperCase() !== 'FALSE' && row[4] !== false,
       department: String(row[5] || '').trim(),
-      position: String(row[6] || '').trim()
+      position: String(row[6] || '').trim(),
+      mustChangePw: row[7] === true || String(row[7] || '').toUpperCase() === 'TRUE'
     });
   }
   return out;
@@ -539,12 +550,15 @@ function apiSaveUser(token, u) {
       sh.getRange(r + 1, 5).setValue(active);
       sh.getRange(r + 1, 6).setValue(department);
       sh.getRange(r + 1, 7).setValue(position);
-      if (pw) sh.getRange(r + 1, 2).setValue(hashPassword_(pw));
+      if (pw) {
+        sh.getRange(r + 1, 2).setValue(hashPassword_(pw));
+        if (email !== admin.email) sh.getRange(r + 1, 8).setValue(true); // Gợi ý đổi MK khi đăng nhập lại
+      }
       return apiGetUsers(token);
     }
   }
   if (!pw) throw new Error('Vui lòng đặt mật khẩu cho tài khoản mới.');
-  sh.appendRow([email, hashPassword_(pw), name, role, active, department, position]);
+  sh.appendRow([email, hashPassword_(pw), name, role, active, department, position, true]);
   return apiGetUsers(token);
 }
 
@@ -627,7 +641,8 @@ function requireUser_(token) {
         name: String(values[r][2] || payload.email),
         role: normRole_(values[r][3]),
         department: String(values[r][5] || '').trim(),
-        position: String(values[r][6] || '').trim()
+        position: String(values[r][6] || '').trim(),
+        mustChangePw: values[r][7] === true || String(values[r][7] || '').toUpperCase() === 'TRUE'
       };
       cache.put(uCacheKey, JSON.stringify({ active: active, user: u }), 60);
       if (!active) throw new Error('SESSION_EXPIRED');
