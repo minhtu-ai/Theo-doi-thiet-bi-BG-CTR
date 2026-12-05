@@ -41,6 +41,16 @@ if errorlevel 1 (
 
 echo.
 echo ====================================================================
+echo   4. CAP NHAT GOOGLE APPS SCRIPT (NEU DA DANG NHAP CLASP)...
+echo ====================================================================
+if exist "%USERPROFILE%\.clasprc.json" (
+    call npm run gas:update -- "%MSG%"
+) else (
+    echo [BO QUA] Chua dang nhap clasp. Chay "npx clasp login" 1 lan de bat tu dong.
+)
+
+echo.
+echo ====================================================================
 echo   THANH CONG! Web App se tu dong cap nhat ban moi sau khoang 30 giay.
 echo   Moi nguoi chi can tai lai trang (F5) la co ban moi nhat!
 echo ====================================================================

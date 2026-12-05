@@ -661,18 +661,57 @@ function normRole_(v) {
   return 'viewer';
 }
 
+function detectHeaderRowIndex_(vals) {
+  const limit = Math.min(vals.length, 10);
+  const kw = ['stt', 'tt', 'ma phieu', 'ten vat tu', 'ma thiet bi', 'quy cach', 'don vi', 'so luong', 'tinh trang', 'hang muc', 'ngay de nghi', 'ngay tiep nhan'];
+  let bestIdx = -1;
+  let bestScore = 0;
+  for (let r = 0; r < limit; r++) {
+    let nonEmpty = 0;
+    let hits = 0;
+    for (let c = 0; c < vals[r].length; c++) {
+      const t = normText_(vals[r][c]);
+      if (!t) continue;
+      nonEmpty++;
+      for (let k = 0; k < kw.length; k++) {
+        if (t === kw[k] || (kw[k].length >= 4 && t.indexOf(kw[k]) >= 0)) { hits++; break; }
+      }
+    }
+    if (nonEmpty >= 3 && hits > bestScore) {
+      bestScore = hits;
+      bestIdx = r;
+    }
+  }
+  if (bestIdx >= 0) return bestIdx;
+  for (let r = 0; r < limit; r++) {
+    let nonEmpty = 0;
+    for (let c = 0; c < vals[r].length; c++) if (String(vals[r][c] || '').trim()) nonEmpty++;
+    if (nonEmpty >= 3) return r;
+  }
+  return 0;
+}
+
+function getHeaderRowNum_(sh) {
+  const lastR = Math.min(sh.getLastRow(), 10);
+  const lastC = Math.max(1, Math.min(sh.getLastColumn(), 25));
+  if (lastR < 1) return 1;
+  const vals = sh.getRange(1, 1, lastR, lastC).getDisplayValues();
+  return detectHeaderRowIndex_(vals) + 1;
+}
+
 function readTableWithRows_(sh) {
   if (!sh) return { headers: [], rows: [], rowNums: [] };
   const lastR = Math.min(sh.getLastRow(), 500);
   const lastC = Math.min(sh.getLastColumn(), 25);
   if (lastR < 1 || lastC < 1) return { headers: [], rows: [], rowNums: [] };
   const vals = sh.getRange(1, 1, lastR, lastC).getDisplayValues();
-  const headers = vals[0].map(function (h, i) {
+  const hdrIdx = detectHeaderRowIndex_(vals);
+  const headers = vals[hdrIdx].map(function (h, i) {
     return String(h || '').trim() || ('Cột ' + String.fromCharCode(65 + i));
   });
   const rows = [];
   const rowNums = [];
-  for (let r = 1; r < vals.length; r++) {
+  for (let r = hdrIdx + 1; r < vals.length; r++) {
     if (vals[r].some(function (v) { return String(v || '').trim() !== ''; })) {
       rows.push(vals[r]);
       rowNums.push(r + 1); // 1-based row number trên Google Sheet
@@ -698,7 +737,8 @@ function readTechStaff_() {
 
 function getHeaderMap_(sh) {
   const lastC = Math.max(1, Math.min(sh.getLastColumn(), 25));
-  return sh.getRange(1, 1, 1, lastC).getDisplayValues()[0].map(normText_);
+  const hdrRow = getHeaderRowNum_(sh);
+  return sh.getRange(hdrRow, 1, 1, lastC).getDisplayValues()[0].map(normText_);
 }
 
 function findColIdx_(headersNorm, aliases) {
@@ -716,6 +756,7 @@ function findColIdx_(headersNorm, aliases) {
 }
 
 function ensureHeaderColumn_(sh, aliases, title) {
+  const hdrRow = getHeaderRowNum_(sh);
   const map = getHeaderMap_(sh);
   if (findColIdx_(map, aliases) >= 0) return;
   let lastNonEmptyCol = 0;
@@ -723,17 +764,18 @@ function ensureHeaderColumn_(sh, aliases, title) {
     if (map[i]) { lastNonEmptyCol = i + 1; break; }
   }
   const newCol = lastNonEmptyCol + 1;
-  const cell = sh.getRange(1, newCol);
+  const cell = sh.getRange(hdrRow, newCol);
   cell.setValue(title).setFontWeight('bold').setBackground('#dbeafe');
 }
 
 function findNextDataRow_(sh, keyCols) {
   const lastR = Math.min(sh.getLastRow(), 500);
   const lastC = Math.max(1, Math.min(sh.getLastColumn(), 15));
-  if (lastR <= 1) return 2;
+  const hdrRow = getHeaderRowNum_(sh);
+  if (lastR <= hdrRow) return hdrRow + 1;
   const vals = sh.getRange(1, 1, lastR, lastC).getDisplayValues();
-  let lastData = 1;
-  for (let r = 1; r < vals.length; r++) {
+  let lastData = hdrRow;
+  for (let r = hdrRow; r < vals.length; r++) {
     const has = keyCols.some(function (c) { return c < vals[r].length && String(vals[r][c] || '').trim() !== ''; });
     if (has) lastData = r + 1;
   }
@@ -742,8 +784,9 @@ function findNextDataRow_(sh, keyCols) {
 
 function getNextSequentialNumber_(sh, colIdx) {
   const lastR = Math.min(sh.getLastRow(), 500);
-  if (lastR <= 1) return 1;
-  const vals = sh.getRange(2, colIdx + 1, lastR - 1, 1).getValues();
+  const hdrRow = getHeaderRowNum_(sh);
+  if (lastR <= hdrRow) return 1;
+  const vals = sh.getRange(hdrRow + 1, colIdx + 1, lastR - hdrRow, 1).getValues();
   let maxN = 0;
   for (let i = 0; i < vals.length; i++) {
     const n = Number(vals[i][0]);

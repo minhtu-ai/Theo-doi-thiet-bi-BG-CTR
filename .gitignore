@@ -3,6 +3,7 @@ node_modules/
 .vercel/
 .env
 .env.*
+.clasprc.json
 
 # Dữ liệu riêng tư / máy cục bộ (không đẩy lên GitHub)
 local_store.json
