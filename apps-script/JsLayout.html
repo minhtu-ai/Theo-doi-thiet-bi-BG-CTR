@@ -84,7 +84,15 @@ const DEFAULT_LAYOUT = {
 };
 
 const MapView = {
-  floor: 'TRET', editing: false, backup: null, sel: null, hidden: new Set(), search: '',
+  floor: 'TRET', editing: false, backup: null, sel: null, hidden: new Set(), search: '', zoom: 1,
+
+  setZoom(z) {
+    this.zoom = Math.max(1, Math.min(2.6, Math.round(z * 10) / 10));
+    const svg = $('#mapCanvas svg');
+    if (svg) svg.style.width = Math.round(this.zoom * 100) + '%';
+    const lbl = $('#mapZoomLbl');
+    if (lbl) lbl.textContent = Math.round(this.zoom * 100) + '%';
+  },
 
   layout() { return App.layout; },
   curFloor() { return this.layout().floors.find(f => f.id === this.floor) || this.layout().floors[0]; },
@@ -107,7 +115,19 @@ const MapView = {
     $('#mapLegend').innerHTML = Object.entries(STATES).map(([k, s]) =>
       `<span data-k="${k}" class="${this.hidden.has(k) ? 'off' : ''}" title="Bấm để ẩn/hiện"><i style="background:${s.color}"></i>${s.label} (${counts[k] || 0})</span>`).join('');
     $$('#mapLegend span').forEach(sp => sp.onclick = () => { const k = sp.dataset.k; this.hidden.has(k) ? this.hidden.delete(k) : this.hidden.add(k); this.render(); });
-    $('#mapTitle').innerHTML = `<span>SƠ ĐỒ XƯỞNG BỘT GIẶT – ${esc(fl.name.toUpperCase())}</span><span class="muted small">Rê chuột vào thiết bị để xem tình trạng · bấm để xem chi tiết</span>`;
+    const isMob = window.innerWidth <= 768;
+    $('#mapTitle').innerHTML = `<span>SƠ ĐỒ XƯỞNG BỘT GIẶT – ${esc(fl.name.toUpperCase())}</span>
+      <span class="map-title-r">
+        <span class="muted small hide-xs">${isMob ? 'Chạm thiết bị để xem chi tiết' : 'Rê chuột vào thiết bị để xem tình trạng · bấm để xem chi tiết'}</span>
+        <span class="map-zoom-ctrl" title="Phóng to / thu nhỏ sơ đồ">
+          <button type="button" class="btn sm" id="mapZoomOut">−</button>
+          <button type="button" class="btn sm" id="mapZoomLbl">${Math.round(this.zoom * 100)}%</button>
+          <button type="button" class="btn sm" id="mapZoomIn">＋</button>
+        </span>
+      </span>`;
+    $('#mapZoomOut').onclick = () => this.setZoom(this.zoom - 0.4);
+    $('#mapZoomIn').onclick = () => this.setZoom(this.zoom + 0.4);
+    $('#mapZoomLbl').onclick = () => this.setZoom(this.zoom > 1 ? 1 : 1.8);
     this.drawSvg();
     this.renderSide();
     if (this.editing) this.renderEditBar();
@@ -153,13 +173,14 @@ const MapView = {
     s += '</svg>';
     $('#mapCanvas').innerHTML = s;
     const svg = $('#mapCanvas svg');
+    if (this.zoom > 1) svg.style.width = Math.round(this.zoom * 100) + '%';
+    const isTouchUI = () => window.matchMedia('(hover: none)').matches || window.innerWidth <= 768;
     $$('.dev', svg).forEach(g => {
-      g.addEventListener('mouseenter', e => this.showTip(e, g.dataset.c));
-      g.addEventListener('mousemove', e => moveTip(e));
+      g.addEventListener('mouseenter', e => { if (!isTouchUI()) this.showTip(e, g.dataset.c); });
+      g.addEventListener('mousemove', e => { if (!isTouchUI()) moveTip(e); });
       g.addEventListener('mouseleave', hideTip);
       g.addEventListener('click', e => {
         if (this.editing) return;
-        if (e.pointerType === 'touch' && $('#tooltip').classList.contains('hidden')) { this.showTip(e, g.dataset.c); return; }
         hideTip(); openDevice(g.dataset.c);
       });
       if (this.editing) g.addEventListener('pointerdown', e => this.startDrag(e, g, svg));

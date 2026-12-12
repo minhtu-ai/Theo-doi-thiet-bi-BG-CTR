@@ -34,6 +34,31 @@ function getTechStaffList() {
   return [...set].filter(Boolean);
 }
 
+function decorateMobileCards(tbl) {
+  if (!tbl) return;
+  const heads = [...tbl.querySelectorAll('thead th')].map(th => th.textContent.trim());
+  if (!heads.length) return;
+  tbl.querySelectorAll('tbody tr').forEach(tr => {
+    const tds = [...tr.children];
+    if (tds.length === 1 && tds[0].hasAttribute('colspan')) {
+      tds[0].classList.add('m-empty');
+      return;
+    }
+    tds.forEach((td, i) => {
+      const lbl = heads[i] || '';
+      td.dataset.label = lbl;
+      if (/thao tác/i.test(lbl)) {
+        td.classList.add('m-act');
+      } else if (!td.querySelector(':scope > .m-val')) {
+        const wrap = document.createElement('div');
+        wrap.className = 'm-val';
+        while (td.firstChild) wrap.appendChild(td.firstChild);
+        td.appendChild(wrap);
+      }
+    });
+  });
+}
+
 const App = {
   token: null,
   user: null,
@@ -169,6 +194,7 @@ const App = {
         const p = $('#tab-' + b.dataset.tab);
         if (p) p.classList.add('active');
         if (b.dataset.tab === 'map') MapView.render();
+        if (window.innerWidth <= 768) window.scrollTo({ top: 0, behavior: 'instant' });
       };
     });
 
@@ -595,6 +621,7 @@ const RequestsView = {
         }).join('') : `<tr><td colspan="${canAct ? 11 : 10}" class="empty">Không có tờ trình đề xuất nào ở mục "${modeTxt}".</td></tr>`}
       </tbody>
     `;
+    decorateMobileCards($('#reqTable'));
     void editable;
   },
 
@@ -667,6 +694,7 @@ const RequestsView = {
         }).join('') : `<tr><td colspan="${editable ? 11 : 10}" class="empty">Không có vật tư nào ở mục "${modeTxt}".</td></tr>`}
       </tbody>
     `;
+    decorateMobileCards($('#matTable'));
   },
 
   renderRepairTable() {
@@ -707,6 +735,7 @@ const RequestsView = {
         `).join('') : `<tr><td colspan="${editable ? 11 : 10}" class="empty">Không có hạng mục SC-BD nào ở mục "${this.mode === 'open' ? 'Đang xử lý' : 'Đã hoàn thành'}".</td></tr>`}
       </tbody>
     `;
+    decorateMobileCards($('#repairTable'));
   },
 
   exportCSV() {
@@ -1342,6 +1371,7 @@ const DevicesView = {
         `).join('')}
       </tbody>
     `;
+    decorateMobileCards($('#devTable'));
   },
 
   exportCSV() {
@@ -1769,7 +1799,7 @@ function renderUsersManagerModal(users) {
     <div class="card">
       <h3>📋 Danh sách các Email đang được cấp quyền (${users.length} người)</h3>
       <div class="table-wrap">
-        <table class="tbl">
+        <table class="tbl m-cards" id="usersTbl">
           <thead>
             <tr>
               <th>Địa chỉ mail</th>
@@ -1802,6 +1832,7 @@ function renderUsersManagerModal(users) {
     </div>
   `;
   openModal(html);
+  decorateMobileCards($('#usersTbl'));
 }
 
 function fillUserForm(email, name, dept, pos, role) {

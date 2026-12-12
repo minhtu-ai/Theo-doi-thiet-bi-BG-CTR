@@ -3,7 +3,7 @@
 <head>
   <base target="_top">
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Theo dõi thiết bị – Xưởng Bột Giặt</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -30,11 +30,11 @@
     <header class="topbar">
       <div class="brand"><span class="brand-icon">⚙️</span><div><b>Theo dõi thiết bị</b><small>Xưởng Bột Giặt</small></div></div>
       <nav class="tabs" id="tabs">
-        <button data-tab="map" class="active">🏭 Sơ đồ nhà xưởng</button>
-        <button data-tab="alerts">🔔 Thông báo &amp; cảnh báo <span class="badge" id="alertBadge"></span></button>
-        <button data-tab="requests">📋 Phiếu đề nghị <span class="badge" id="reqBadge"></span></button>
-        <button data-tab="analysis">📊 Phân tích &amp; đánh giá</button>
-        <button data-tab="devices">🗂️ Danh sách thiết bị</button>
+        <button data-tab="map" class="active"><span class="t-ic">🏭</span><span class="t-lbl"> Sơ đồ nhà xưởng</span><span class="t-short">Sơ đồ</span></button>
+        <button data-tab="alerts"><span class="t-ic">🔔</span><span class="t-lbl"> Thông báo &amp; cảnh báo</span><span class="t-short">Cảnh báo</span> <span class="badge" id="alertBadge"></span></button>
+        <button data-tab="requests"><span class="t-ic">📋</span><span class="t-lbl"> Phiếu đề nghị</span><span class="t-short">Đề nghị</span> <span class="badge" id="reqBadge"></span></button>
+        <button data-tab="analysis"><span class="t-ic">📊</span><span class="t-lbl"> Phân tích &amp; đánh giá</span><span class="t-short">Phân tích</span></button>
+        <button data-tab="devices"><span class="t-ic">🗂️</span><span class="t-lbl"> Danh sách thiết bị</span><span class="t-short">Thiết bị</span></button>
       </nav>
       <div class="top-right">
         <div class="sync" id="syncInfo" title="Dữ liệu tự đồng bộ từ Google Sheets"><span class="dot"></span><span id="syncText">Đang tải…</span></div>
@@ -116,21 +116,21 @@
         <div class="kpis" id="reqKpis"></div>
 
         <!-- Bộ chọn chung: Đang xử lý vs Đã hoàn thành -->
-        <div class="card" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <div class="card req-mode-bar" style="padding:12px 16px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div class="req-mode-left" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
             <b>Chế độ xem:</b>
             <div class="seg" id="reqModeSeg">
-              <button data-mode="open" class="active">⏳ Đang xử lý (Chưa hoàn thành) <span class="badge" id="modeOpenBadge"></span></button>
-              <button data-mode="done">✅ Đã hoàn thành (Đã mua / Đã sửa xong) <span class="badge" id="modeDoneBadge" style="background:var(--green)"></span></button>
+              <button data-mode="open" class="active">⏳ Đang xử lý <span class="hide-xs">(Chưa hoàn thành)</span> <span class="badge" id="modeOpenBadge"></span></button>
+              <button data-mode="done">✅ Đã hoàn thành <span class="hide-xs">(Đã mua / Đã sửa xong)</span> <span class="badge" id="modeDoneBadge" style="background:var(--green)"></span></button>
             </div>
           </div>
-          <div class="muted small">Áp dụng cho cả Tờ trình đề xuất, Vật tư đề nghị và Hạng mục SC-BD bên dưới</div>
+          <div class="muted small req-mode-hint">Áp dụng cho cả Tờ trình đề xuất, Vật tư đề nghị và Hạng mục SC-BD bên dưới</div>
         </div>
 
         <!-- 1. Tờ trình đề xuất (Sheet "Theo dõi đề xuất") -->
         <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <h3 style="margin:0">📋 1. Theo dõi tờ trình đề xuất sửa chữa &amp; mua mới (sheet “Theo dõi đề xuất”)</h3>
+          <div class="sec-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <h3 style="margin:0">📋 1. Theo dõi tờ trình đề xuất sửa chữa &amp; mua mới <span class="hide-xs">(sheet “Theo dõi đề xuất”)</span></h3>
             <button class="btn sm primary editor-only" id="addReqBtn">＋ Tạo phiếu sửa chữa / đề nghị mới</button>
           </div>
           <div class="filters">
@@ -147,14 +147,14 @@
             <input id="reqSearch" class="input sm grow" placeholder="🔍 Tìm mã phiếu, tên vật tư, mã TB, người tiếp nhận, nguyên nhân…">
             <button class="btn sm" id="reqExportBtn">⬇ Xuất CSV</button>
           </div>
-          <div class="table-wrap"><table class="tbl" id="reqTable"></table></div>
+          <div class="table-wrap"><table class="tbl m-cards" id="reqTable"></table></div>
           <p class="muted small" id="reqNote"></p>
         </div>
 
         <!-- 2. Đề nghị mua vật tư dự phòng / sửa chữa (Sheet "Theo dõi vật tư đề nghị") -->
         <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <h3 style="margin:0">📦 2. Theo dõi đề nghị mua vật tư dự phòng &amp; sửa chữa (sheet “Theo dõi vật tư đề nghị”)</h3>
+          <div class="sec-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <h3 style="margin:0">📦 2. Theo dõi đề nghị mua vật tư dự phòng &amp; sửa chữa <span class="hide-xs">(sheet “Theo dõi vật tư đề nghị”)</span></h3>
             <div class="filters" style="margin:0">
               <button class="btn sm primary editor-only" id="addMatBtn">＋ Thêm đề nghị vật tư mới</button>
               <select id="matWhSel" class="input sm">
@@ -164,21 +164,21 @@
                 <option value="in_ws">Đã nhận về Xưởng</option>
                 <option value="not_ws">Chưa nhận về Xưởng</option>
               </select>
-              <input id="matSearch" class="input sm" style="min-width:220px" placeholder="🔍 Tìm tên vật tư, quy cách…">
+              <input id="matSearch" class="input sm mat-search" placeholder="🔍 Tìm tên vật tư, quy cách…">
               <button class="btn sm" id="matExportBtn">⬇ Xuất CSV Vật tư</button>
             </div>
           </div>
-          <div class="table-wrap"><table class="tbl" id="matTable"></table></div>
+          <div class="table-wrap"><table class="tbl m-cards" id="matTable"></table></div>
           <p class="muted small" id="matNote"></p>
         </div>
 
         <!-- 3. Theo dõi SC-BD thiết bị (Sheet "Theo dõi SC-BD") -->
         <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
-            <h3 style="margin:0">🛠️ 3. Theo dõi thiết bị sửa chữa – bảo dưỡng (sheet “Theo dõi SC-BD”)</h3>
+          <div class="sec-head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px">
+            <h3 style="margin:0">🛠️ 3. Theo dõi thiết bị sửa chữa – bảo dưỡng <span class="hide-xs">(sheet “Theo dõi SC-BD”)</span></h3>
             <button class="btn sm primary editor-only" id="addRepairBtn">＋ Thêm hạng mục SC-BD mới</button>
           </div>
-          <div class="table-wrap"><table class="tbl" id="repairTable"></table></div>
+          <div class="table-wrap"><table class="tbl m-cards" id="repairTable"></table></div>
         </div>
       </section>
 
@@ -209,7 +209,7 @@
             <input id="devSearch" class="input sm grow" placeholder="🔍 Tìm mã, tên, thông số, hạng mục…">
             <button class="btn sm" id="devExportBtn">⬇ Xuất CSV</button>
           </div>
-          <div class="table-wrap"><table class="tbl" id="devTable"></table></div>
+          <div class="table-wrap"><table class="tbl m-cards" id="devTable"></table></div>
         </div>
       </section>
     </main>
