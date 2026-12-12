@@ -235,11 +235,11 @@ body.is-viewer .editor-only{display:none!important}
  *  MOBILE RESPONSIVE (<= 768px) – Giữ nguyên 100% giao diện máy tính
  * ===================================================================== */
 @media(max-width:768px){
-  html,body{overflow-x:hidden;-webkit-tap-highlight-color:transparent;font-size:14px}
+  html,body{overflow-x:clip;-webkit-tap-highlight-color:transparent;font-size:14px}
   .hide-xs{display:none!important}
 
   /* 1. Thanh trên gọn 1 dòng + Thanh điều hướng cố định dưới đáy (App-style) */
-  .topbar{padding:8px 12px;gap:8px;flex-wrap:nowrap;justify-content:space-between}
+  .topbar{padding:8px 12px;gap:8px;flex-wrap:nowrap;justify-content:space-between;backdrop-filter:none;-webkit-backdrop-filter:none;background:#0b1220fa}
   .brand{gap:8px;min-width:0}
   .brand-icon{font-size:22px;flex:none}
   .brand b{font-size:14px;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
