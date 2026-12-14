@@ -21,7 +21,7 @@ const CONFIG = {
   LAYOUT_TAB: 'APP_SO_DO',        // tab lưu sơ đồ mặt bằng (tự tạo trong file thiết bị)
 
   // Google Sheet theo dõi đề nghị sửa chữa / mua vật tư
-  REQUEST_SHEET_ID: '1tG0zMzQ5S0yCTsplM-Gb9LsbB7rSaE5w',
+  REQUEST_SHEET_ID: '1YImSxEONSsHESkadmh5idd325X2OThFOcu1BUWhQGmI',
   REQUEST_TAB: 'Theo dõi đề xuất',
   MATERIAL_TAB: 'Theo dõi vật tư đề nghị',
   REPAIR_TAB: 'Theo dõi SC-BD',
@@ -79,7 +79,8 @@ function doPost(e) {
       apiDeleteUser: apiDeleteUser,
       apiSaveRequest: apiSaveRequest,
       apiSaveMaterial: apiSaveMaterial,
-      apiSaveRepair: apiSaveRepair
+      apiSaveRepair: apiSaveRepair,
+      apiMigrateRequestSheet: apiMigrateRequestSheet
     };
     const fn = handlers[body.action];
     if (!fn) throw new Error('Không hỗ trợ API: ' + body.action);
@@ -223,7 +224,7 @@ function apiGetData(token) {
     serverTime: new Date().toISOString(),
     links: {
       devices: 'https://docs.google.com/spreadsheets/d/' + CONFIG.DEVICE_SHEET_ID + '/edit',
-      requests: 'https://docs.google.com/spreadsheets/d/' + CONFIG.REQUEST_SHEET_ID + '/edit'
+      requests: 'https://docs.google.com/spreadsheets/d/' + getRequestSheetId_() + '/edit'
     },
     errors: {}
   };
@@ -248,7 +249,7 @@ function apiGetData(token) {
 
   // Đọc trực tiếp 3 sheet đề nghị / vật tư / SC-BD để có chính xác số dòng thực (_sheetRow) và tên cột chuẩn
   try {
-    const reqSS = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const reqSS = SpreadsheetApp.openById(getRequestSheetId_());
     out.requests = readTableWithRows_(reqSS.getSheetByName(CONFIG.REQUEST_TAB));
     out.materials = readTableWithRows_(reqSS.getSheetByName(CONFIG.MATERIAL_TAB));
     out.repairs = readTableWithRows_(reqSS.getSheetByName(CONFIG.REPAIR_TAB));
@@ -262,9 +263,61 @@ function apiGetData(token) {
   try { out.historyFiles = readHistoryFilesMap_(); } catch (e) { out.historyFiles = {}; }
   try { out.layout = readLayout_(); } catch (e) { out.layout = null; out.errors.layout = e.message; }
   if (user.role === 'admin') {
-    out.requestSheetInfo = getSheetAccessInfo_(CONFIG.REQUEST_SHEET_ID);
+    out.requestSheetInfo = getSheetAccessInfo_(getRequestSheetId_());
   }
   return out;
+}
+
+function getRequestSheetId_() {
+  return PropertiesService.getScriptProperties().getProperty('REQUEST_SHEET_ID') || CONFIG.REQUEST_SHEET_ID;
+}
+
+/** Chuyển đổi file Excel (.xlsx) Đề nghị sang Google Sheet gốc 1 lần duy nhất (chỉ Admin) */
+function apiMigrateRequestSheet(token, editors) {
+  const admin = requireUser_(token);
+  if (admin.role !== 'admin') throw new Error('Chỉ Quản trị viên mới được thực hiện.');
+  const srcId = CONFIG.REQUEST_SHEET_ID;
+  const info = getSheetAccessInfo_(srcId);
+  if (!info.isExcel) {
+    return { alreadyNative: true, id: srcId, url: 'https://docs.google.com/spreadsheets/d/' + srcId + '/edit', name: info.name };
+  }
+  const url = 'https://www.googleapis.com/drive/v3/files/' + encodeURIComponent(srcId) + '/copy?supportsAllDrives=true';
+  const res = UrlFetchApp.fetch(url, {
+    method: 'post',
+    contentType: 'application/json',
+    headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() },
+    payload: JSON.stringify({
+      name: 'Theo dõi tờ trình đề nghị – Xưởng Bột Giặt',
+      mimeType: 'application/vnd.google-apps.spreadsheet'
+    }),
+    muteHttpExceptions: true
+  });
+  const code = res.getResponseCode();
+  const body = JSON.parse(res.getContentText('UTF-8') || '{}');
+  if (code < 200 || code >= 300 || !body.id) {
+    throw new Error('Không chuyển đổi được file Excel (HTTP ' + code + '): ' + (body.error && body.error.message ? body.error.message : res.getContentText()));
+  }
+  const newId = body.id;
+  const newFile = DriveApp.getFileById(newId);
+  const shareList = Array.isArray(editors) ? editors : ['nguyenttin0909@gmail.com'];
+  shareList.forEach(function (em) {
+    try { if (em) newFile.addEditor(em); } catch (e) {}
+  });
+  try { newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) {}
+
+  // Xác minh mở được đủ 3 tab
+  const ss = SpreadsheetApp.openById(newId);
+  const tabs = ss.getSheets().map(function (s) { return s.getName(); });
+  PropertiesService.getScriptProperties().setProperty('REQUEST_SHEET_ID', newId);
+  return {
+    ok: true,
+    id: newId,
+    url: ss.getUrl(),
+    name: newFile.getName(),
+    mimeType: newFile.getMimeType(),
+    tabs: tabs,
+    sharedEditors: shareList
+  };
 }
 
 function getSheetAccessInfo_(fileId) {
@@ -317,7 +370,7 @@ function apiSaveRequest(token, rec) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const ss = SpreadsheetApp.openById(getRequestSheetId_());
     const sh = ss.getSheetByName(CONFIG.REQUEST_TAB);
     if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.REQUEST_TAB + '".');
     const colMap = getHeaderMap_(sh);
@@ -360,7 +413,7 @@ function apiSaveRequest(token, rec) {
 
     return { ok: true, rowNum: rowNum, requests: readTableWithRows_(sh) };
   } catch (err) {
-    throw explainWriteError_(err, CONFIG.REQUEST_SHEET_ID);
+    throw explainWriteError_(err, getRequestSheetId_());
   } finally {
     lock.releaseLock();
   }
@@ -377,7 +430,7 @@ function apiSaveMaterial(token, rec) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const ss = SpreadsheetApp.openById(getRequestSheetId_());
     const sh = ss.getSheetByName(CONFIG.MATERIAL_TAB);
     if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.MATERIAL_TAB + '".');
 
@@ -414,7 +467,7 @@ function apiSaveMaterial(token, rec) {
 
     return { ok: true, rowNum: rowNum, materials: readTableWithRows_(sh) };
   } catch (err) {
-    throw explainWriteError_(err, CONFIG.REQUEST_SHEET_ID);
+    throw explainWriteError_(err, getRequestSheetId_());
   } finally {
     lock.releaseLock();
   }
@@ -432,7 +485,7 @@ function apiSaveRepair(token, rec) {
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const ss = SpreadsheetApp.openById(CONFIG.REQUEST_SHEET_ID);
+    const ss = SpreadsheetApp.openById(getRequestSheetId_());
     const sh = ss.getSheetByName(CONFIG.REPAIR_TAB);
     if (!sh) throw new Error('Không tìm thấy sheet "' + CONFIG.REPAIR_TAB + '".');
     const colMap = getHeaderMap_(sh);
@@ -467,7 +520,7 @@ function apiSaveRepair(token, rec) {
 
     return { ok: true, rowNum: rowNum, repairs: readTableWithRows_(sh) };
   } catch (err) {
-    throw explainWriteError_(err, CONFIG.REQUEST_SHEET_ID);
+    throw explainWriteError_(err, getRequestSheetId_());
   } finally {
     lock.releaseLock();
   }

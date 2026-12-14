@@ -3,7 +3,7 @@ let XLSX = null;
 try { XLSX = require('xlsx'); } catch (e) {}
 
 const DEVICE_SHEET_ID = process.env.DEVICE_SHEET_ID || '11TVWCJnwC1T1VlYnH9qzL8ZxwCgmY4BTySEoPnzRHZk';
-const REQUEST_SHEET_ID = process.env.REQUEST_SHEET_ID || '1tG0zMzQ5S0yCTsplM-Gb9LsbB7rSaE5w';
+const REQUEST_SHEET_ID = process.env.REQUEST_SHEET_ID || '1YImSxEONSsHESkadmh5idd325X2OThFOcu1BUWhQGmI';
 const APPS_SCRIPT_URL = (process.env.APPS_SCRIPT_URL || '').trim();
 const APPS_SCRIPT_SECRET = (process.env.APPS_SCRIPT_SECRET || '').trim();
 const TOKEN_SECRET = process.env.TOKEN_SECRET || 'xnpbhc-bg-default-secret-change-in-vercel';

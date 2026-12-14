@@ -295,9 +295,9 @@ const server = http.createServer(async (req, res) => {
         } else if (action === 'apiGetData') {
           // Kéo dữ liệu thực từ 2 Google Sheets công khai
           const devUrl = 'https://docs.google.com/spreadsheets/d/11TVWCJnwC1T1VlYnH9qzL8ZxwCgmY4BTySEoPnzRHZk/gviz/tq?tqx=out:json&headers=1&sheet=DS%20TB';
-          const reqUrl = 'https://docs.google.com/spreadsheets/d/1tG0zMzQ5S0yCTsplM-Gb9LsbB7rSaE5w/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent('Theo dõi đề xuất');
-          const matUrl = 'https://docs.google.com/spreadsheets/d/1tG0zMzQ5S0yCTsplM-Gb9LsbB7rSaE5w/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent('Theo dõi vật tư đề nghị');
-          const repUrl = 'https://docs.google.com/spreadsheets/d/1tG0zMzQ5S0yCTsplM-Gb9LsbB7rSaE5w/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent('Theo dõi SC-BD');
+          const reqUrl = 'https://docs.google.com/spreadsheets/d/1YImSxEONSsHESkadmh5idd325X2OThFOcu1BUWhQGmI/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent('Theo dõi đề xuất');
+          const matUrl = 'https://docs.google.com/spreadsheets/d/1YImSxEONSsHESkadmh5idd325X2OThFOcu1BUWhQGmI/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent('Theo dõi vật tư đề nghị');
+          const repUrl = 'https://docs.google.com/spreadsheets/d/1YImSxEONSsHESkadmh5idd325X2OThFOcu1BUWhQGmI/gviz/tq?tqx=out:json&headers=1&sheet=' + encodeURIComponent('Theo dõi SC-BD');
 
           const [devices, requests, materials, repairs] = await Promise.all([
             fetchUrl(devUrl),
@@ -317,7 +317,7 @@ const server = http.createServer(async (req, res) => {
             layout: localStore.layout,
             links: {
               devices: 'https://docs.google.com/spreadsheets/d/11TVWCJnwC1T1VlYnH9qzL8ZxwCgmY4BTySEoPnzRHZk/edit',
-              requests: 'https://docs.google.com/spreadsheets/d/1tG0zMzQ5S0yCTsplM-Gb9LsbB7rSaE5w/edit'
+              requests: 'https://docs.google.com/spreadsheets/d/1YImSxEONSsHESkadmh5idd325X2OThFOcu1BUWhQGmI/edit'
             }
           };
         } else if (action === 'apiAddHistory') {
