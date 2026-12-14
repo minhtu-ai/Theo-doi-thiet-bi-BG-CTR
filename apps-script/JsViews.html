@@ -1664,6 +1664,9 @@ async function exportCategoryHistoryExcel(category) {
 
 async function submitHistory(e, code, name) {
   e.preventDefault();
+  const submitBtn = e.target && e.target.querySelector('button[type="submit"]');
+  if (submitBtn && submitBtn.disabled) return;
+  if (submitBtn) submitBtn.disabled = true;
   const rec = {
     code,
     name,
@@ -1693,6 +1696,7 @@ async function submitHistory(e, code, name) {
   } catch (err) {
     handleErr(err);
   } finally {
+    if (submitBtn) submitBtn.disabled = false;
     loading(false);
   }
 }

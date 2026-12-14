@@ -261,7 +261,43 @@ function apiGetData(token) {
   try { out.history = readHistory_(); } catch (e) { out.history = []; out.errors.history = e.message; }
   try { out.historyFiles = readHistoryFilesMap_(); } catch (e) { out.historyFiles = {}; }
   try { out.layout = readLayout_(); } catch (e) { out.layout = null; out.errors.layout = e.message; }
+  if (user.role === 'admin') {
+    out.requestSheetInfo = getSheetAccessInfo_(CONFIG.REQUEST_SHEET_ID);
+  }
   return out;
+}
+
+function getSheetAccessInfo_(fileId) {
+  try {
+    const f = DriveApp.getFileById(fileId);
+    let owner = '';
+    try { owner = f.getOwner() ? f.getOwner().getEmail() : ''; } catch (e) {}
+    let access = '';
+    try { access = String(f.getAccess(Session.getEffectiveUser())); } catch (e) {}
+    return {
+      name: f.getName(),
+      mimeType: f.getMimeType(),
+      owner: owner,
+      access: access,
+      isExcel: f.getMimeType() !== MimeType.GOOGLE_SHEETS
+    };
+  } catch (e) {
+    return { error: e && e.message ? e.message : String(e) };
+  }
+}
+
+function explainWriteError_(err, fileId) {
+  const msg = err && err.message ? err.message : String(err);
+  if (/permission|protected|access|read-only|not supported/i.test(msg)) {
+    const info = getSheetAccessInfo_(fileId);
+    if (info && info.isExcel) {
+      return new Error('File "' + info.name + '" đang ở định dạng Excel (.xlsx) nên Google Apps Script không được ghi trực tiếp. Hãy mở file đó trên Google Sheets -> Tệp -> "Lưu dưới dạng Google Trang tính" để chuyển sang Google Sheet gốc, rồi cập nhật lại ID file.');
+    }
+    if (info && info.access && info.access !== 'OWNER' && info.access !== 'EDIT') {
+      return new Error('Tài khoản chạy App chưa có quyền Chỉnh sửa (Editor) trên file "' + (info.name || fileId) + '" (hiện tại: ' + info.access + ', chủ sở hữu: ' + (info.owner || 'khác') + '). Hãy chia sẻ quyền Người chỉnh sửa (Editor) cho minhtu104000@gmail.com.');
+    }
+  }
+  return err;
 }
 
 /** Tạo mới hoặc cập nhật Phiếu đề xuất sửa chữa / mua mới (sheet "Theo dõi đề xuất") */
@@ -323,6 +359,8 @@ function apiSaveRequest(token, rec) {
     if (rec.doneDate !== undefined) setDateCell_(sh, rowNum, cDoneDate, rec.doneDate);
 
     return { ok: true, rowNum: rowNum, requests: readTableWithRows_(sh) };
+  } catch (err) {
+    throw explainWriteError_(err, CONFIG.REQUEST_SHEET_ID);
   } finally {
     lock.releaseLock();
   }
@@ -375,6 +413,8 @@ function apiSaveMaterial(token, rec) {
     setCell_(sh, rowNum, cConfirm, rec.workshopConfirm || 'Chưa nhận về xưởng');
 
     return { ok: true, rowNum: rowNum, materials: readTableWithRows_(sh) };
+  } catch (err) {
+    throw explainWriteError_(err, CONFIG.REQUEST_SHEET_ID);
   } finally {
     lock.releaseLock();
   }
@@ -426,6 +466,8 @@ function apiSaveRepair(token, rec) {
     setCell_(sh, rowNum, cNote, rec.note || '');
 
     return { ok: true, rowNum: rowNum, repairs: readTableWithRows_(sh) };
+  } catch (err) {
+    throw explainWriteError_(err, CONFIG.REQUEST_SHEET_ID);
   } finally {
     lock.releaseLock();
   }

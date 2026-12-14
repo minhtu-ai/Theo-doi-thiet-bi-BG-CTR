@@ -27,6 +27,25 @@ function parseDate(v) {
   return null;
 }
 
+function parseDateTimeMs(v) {
+  if (!v) return 0;
+  if (v instanceof Date) return v.getTime();
+  const s = String(v).trim();
+  let m = s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const y = m[3].length === 2 ? 2000 + +m[3] : +m[3];
+    const d = new Date(y, +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+    return isNaN(d) ? 0 : d.getTime();
+  }
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?)?/);
+  if (m) {
+    const d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+    return isNaN(d) ? 0 : d.getTime();
+  }
+  const t = Date.parse(s);
+  return isNaN(t) ? 0 : t;
+}
+
 /* --------------------------- cài đặt -------------------------------- */
 const DEFAULT_SETTINGS = { warnDays: 7, reqWarnDays: 3, dueSC: 14, dueMH: 30, refreshSec: 60, staleReqDays: 30 };
 function loadSettings() {
@@ -309,10 +328,12 @@ function buildModel(raw, settings, layout) {
   }
 
   // --- Lịch sử (sheet LICH_SU_SC_BD)
-  for (const h of M.history) {
+  M.history.forEach((h, idx) => {
+    h._histIdx = idx;
     h.startD = parseDate(h.startDate); h.endD = parseDate(h.endDate); h.loggedD = parseDate(h.loggedAt);
+    h.loggedMs = parseDateTimeMs(h.loggedAt);
     h.dev = findDev(h.code);
-  }
+  });
 
   // --- Trạng thái thiết bị
   const onMap = new Set();
@@ -325,7 +346,12 @@ function buildModel(raw, settings, layout) {
     d.openRepairs = d.repairs.filter(r => !r.done);
     d.requests = M.requests.filter(q => q.dev === d);
     d.openRequests = d.requests.filter(q => !q.done);
-    d.history = M.history.filter(h => h.dev === d).sort((a, b) => (b.endD || b.startD || 0) - (a.endD || a.startD || 0));
+    // Sắp xếp mới nhất lên đầu: ưu tiên ngày thực hiện, cùng ngày thì ưu tiên thời điểm ghi (giờ:phút) và dòng mới nhất
+    d.history = M.history.filter(h => h.dev === d).sort((a, b) =>
+      ((b.endD || b.startD || 0) - (a.endD || a.startD || 0)) ||
+      ((b.loggedMs || 0) - (a.loggedMs || 0)) ||
+      ((b._histIdx || 0) - (a._histIdx || 0))
+    );
     d.category = detectDeviceCategory(d.code, d.name);
     d.onMap = onMap.has(d.key);
 
@@ -341,13 +367,18 @@ function buildModel(raw, settings, layout) {
     d.nextMaintD = parseDate(d.nextMaint) || (last && d.intervalDays ? addDays(last, d.intervalDays) : null);
     d.daysLeft = d.nextMaintD ? diffDays(today, d.nextMaintD) : null;
 
-    // Trạng thái hiệu lực (ưu tiên thao tác mới nhất trên App hoặc cập nhật trên Google Sheet)
+    // Trạng thái hiệu lực: lấy theo thao tác ghi nhận MỚI NHẤT theo thời điểm ghi (loggedMs / thứ tự dòng)
     let statusTxt = d.status;
-    if (d.history.length && d.history[0].statusAfter) {
-      const latestH = d.history[0];
-      const hDate = latestH.endD || latestH.startD || latestH.loggedD;
+    const latestLogged = d.history.reduce((best, h) => {
+      if (!h.statusAfter) return best;
+      if (!best) return h;
+      if ((h.loggedMs || 0) !== (best.loggedMs || 0)) return (h.loggedMs || 0) > (best.loggedMs || 0) ? h : best;
+      return (h._histIdx || 0) > (best._histIdx || 0) ? h : best;
+    }, null);
+    if (latestLogged && latestLogged.statusAfter) {
+      const hDate = latestLogged.loggedD || latestLogged.endD || latestLogged.startD;
       if (!raw.writesSheet || !d.lastMaintSheetD || (hDate && hDate >= d.lastMaintSheetD)) {
-        statusTxt = latestH.statusAfter;
+        statusTxt = latestLogged.statusAfter;
       }
     }
     d.effStatus = statusTxt;
